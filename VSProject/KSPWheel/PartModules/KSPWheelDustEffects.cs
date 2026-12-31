@@ -76,10 +76,10 @@ namespace KSPWheel
         public override void OnStart(StartState state)
         {
             base.OnStart(state);
-            dustEnabled = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().wheelDustEffects;
+            dustEnabled = KSPWheelSettings.wheelDustEffects;
             if (dustEnabled)
             {
-                dustPower = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().wheelDustPower;
+                dustPower = KSPWheelSettings.wheelDustPower;
                 GameEvents.onGamePause.Add(new EventVoid.OnEvent(onGamePause));
                 GameEvents.onGameUnpause.Add(new EventVoid.OnEvent(onGameUnpause));
                 GameEvents.onFloatingOriginShift.Add(new EventData<Vector3d, Vector3d>.OnEvent(onOriginShift));

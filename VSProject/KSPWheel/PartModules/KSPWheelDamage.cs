@@ -61,7 +61,7 @@ namespace KSPWheel
         [KSPEvent(guiName = "Repair Wheel/Gear", guiActive = false, guiActiveEditor = false, guiActiveUnfocused = false, externalToEVAOnly = true, unfocusedRange = 8f)]
         public void repairWheel()
         {
-            KSPWheelWearType wearType = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().wearType;
+            KSPWheelWearType wearType = KSPWheelSettings.wearType;
             if (controller.wheelState == KSPWheelState.BROKEN || (controller.wheelState==KSPWheelState.DEPLOYED && wearType==KSPWheelWearType.ADVANCED))
             {
                 MonoBehaviour.print("Repairing wheel!");
@@ -173,7 +173,7 @@ namespace KSPWheel
             {
                 return;
             }
-            switch (HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().wearType)
+            switch (KSPWheelSettings.wearType)
             {
                 case KSPWheelWearType.NONE:
                     //NOOP
@@ -203,7 +203,7 @@ namespace KSPWheel
             if (load > maxSafeLoad)
             {
                 float overStress = (load / maxSafeLoad) - 1f;
-                stressTime += Time.fixedDeltaTime * overStress * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().stressDamageMultiplier * 0.25f;
+                stressTime += Time.fixedDeltaTime * overStress * KSPWheelSettings.stressDamageMultiplier * 0.25f;
             }
 
             // -- SIMPLE MODE SPEED HANDLING --
@@ -216,7 +216,7 @@ namespace KSPWheel
             if (speed > maxSafeSpeed )
             {
                 float overSpeedPercent = (speed / maxSafeSpeed) - 1f;
-                stressTime += Time.fixedDeltaTime * overSpeedPercent * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().speedDamageMultiplier;
+                stressTime += Time.fixedDeltaTime * overSpeedPercent * KSPWheelSettings.speedDamageMultiplier;
             }
 
             // -- SIMPLE MODE BREAKAGE HANDLING --
@@ -244,7 +244,7 @@ namespace KSPWheel
             for (int i = 0; i < len; i++)
             {
                 //TODO - this should be reduced by the motors 'min power' figure, the amount of power that is actually consumed to maintain the magnetic field
-                heatProduction += (motors[i].powerInKW - motors[i].powerOutKW) * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().motorHeatMultiplier;
+                heatProduction += (motors[i].powerInKW - motors[i].powerOutKW) * KSPWheelSettings.motorHeatMultiplier;
             }
             part.AddThermalFlux(heatProduction);
             //TODO these should both be config fields
@@ -253,7 +253,7 @@ namespace KSPWheel
             if (part.temperature > heatTolerance)
             {
                 float heatWear = (float)part.temperature - heatTolerance / (peakDamageHeat - heatTolerance);
-                motorWear += heatWear * Time.fixedDeltaTime * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().motorDamageMultiplier;
+                motorWear += heatWear * Time.fixedDeltaTime * KSPWheelSettings.motorDamageMultiplier;
                 len = motors.Length;
                 for (int i = 0; i < len; i++)
                 {
@@ -265,7 +265,7 @@ namespace KSPWheel
             float speedPercent = Mathf.Pow(Mathf.Max((speed / maxSafeSpeed) - 0.75f, 0), 4);
             if (speedPercent > 0)
             {
-                wheelWear += speedPercent * Time.fixedDeltaTime * 0.05f * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().speedDamageMultiplier;//should give ~80 minutes at max speed before wear hits 1.0
+                wheelWear += speedPercent * Time.fixedDeltaTime * 0.05f * KSPWheelSettings.speedDamageMultiplier;//should give ~80 minutes at max speed before wear hits 1.0
                 len = controller.wheelData.Length;
                 for (int i = 0; i < len; i++)
                 {
@@ -283,7 +283,7 @@ namespace KSPWheel
             //float slipPercent = Mathf.Pow(Mathf.Max((slip / (maxSafeSpeed * 0.1f)), 0), 4);
             //if (speedPercent > 0)
             //{
-            //    wheelWear += speedPercent * Time.fixedDeltaTime * 0.05f * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().slipDamageMultiplier;//should give ~80 minutes at max speed before wear hits 1.0
+            //    wheelWear += speedPercent * Time.fixedDeltaTime * 0.05f * KSPWheelSettings.slipDamageMultiplier;//should give ~80 minutes at max speed before wear hits 1.0
             //    len = controller.wheelData.Length;
             //    for (int i = 0; i < len; i++)
             //    {
@@ -293,7 +293,7 @@ namespace KSPWheel
 
             // -- ADVANCED MODE SUSPENSION WEAR UPDATING --
             float loadpercent = Mathf.Pow(Mathf.Max((load / maxSafeLoad) - 0.9f, 0), 2);
-            suspensionWear += loadpercent * Time.fixedDeltaTime * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().stressDamageMultiplier;
+            suspensionWear += loadpercent * Time.fixedDeltaTime * KSPWheelSettings.stressDamageMultiplier;
             suspensionWear = Mathf.Clamp01(suspensionWear);
             controller.wheelRepairTimer = 1f - suspensionWear;
         }
@@ -353,7 +353,7 @@ namespace KSPWheel
         private void updateDisplayState()
         {
             KSPWheelState wheelState = controller.wheelState;
-            KSPWheelWearType wearType = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().wearType;
+            KSPWheelWearType wearType = KSPWheelSettings.wearType;
             Events[nameof(repairWheel)].guiActiveUnfocused = wheelState == KSPWheelState.BROKEN || wearType==KSPWheelWearType.ADVANCED;
             Fields[nameof(loadStress)].guiActive = wearType != KSPWheelWearType.NONE;
             Fields[nameof(stressTime)].guiActive = wearType != KSPWheelWearType.NONE;

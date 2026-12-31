@@ -235,9 +235,6 @@ namespace KSPWheel
         [SerializeField]
         internal float deployAnimationTime = 1f;
 
-        internal float partMassScaleFactor = 1;
-        internal float partCostScaleFactor = 1;
-        internal float wheelMassScaleFactor = 1;
         internal float wheelMaxSpeedScalingFactor = 1f;
         internal float wheelMaxLoadScalingFactor = 1f;
         internal float rollingResistanceScalingFactor = 1f;
@@ -300,7 +297,22 @@ namespace KSPWheel
             setScale(scale, true);
             foreach (Part p in part.symmetryCounterparts)
             {
+<<<<<<< Updated upstream
                 p.GetComponent<KSPWheelBase>().setScale(scale, true);
+=======
+                p.GetComponent<KSPWheelBase>().setScale(scale, width, true);
+            }
+            //scale field suppresses the stock event, so fire it manually once all parts are updated; refreshes editor cost and mass
+            GameEvents.onEditorShipModified.Fire(EditorLogic.fetch.ship);
+        }
+
+        private void onWidthAdjusted(BaseField field, System.Object obj)
+        {
+            setScale(scale, width, true);
+            foreach (Part p in part.symmetryCounterparts)
+            {
+                p.GetComponent<KSPWheelBase>().setScale(scale, width, true);
+>>>>>>> Stashed changes
             }
         }
 
@@ -450,10 +462,20 @@ namespace KSPWheel
             ufe.minValue = minScale;
             ufe.maxValue = maxScale;
 
+<<<<<<< Updated upstream
             bool frictionControlEnabled = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().enableFrictionControl;
+=======
+            Fields[nameof(width)].uiControlEditor.onFieldChanged = onWidthAdjusted;
+            Fields[nameof(width)].guiActiveEditor = allowScaling;
+            UI_FloatEdit ufe2 = (UI_FloatEdit)Fields[nameof(width)].uiControlEditor;
+            ufe2.minValue = minScale;
+            ufe2.maxValue = maxScale;
+
+            bool frictionControlEnabled = KSPWheelSettings.enableFrictionControl;
+>>>>>>> Stashed changes
             Callback<BaseField, System.Object> frictionAction = delegate (BaseField a, System.Object b)
             {
-                float fMult = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().globalFrictionAdjustment;
+                float fMult = KSPWheelSettings.globalFrictionAdjustment;
                 this.symmetryUpdate(m =>
                 {
                     if (m != this) { m.frictionControl = frictionControl; }
@@ -509,7 +531,7 @@ namespace KSPWheel
         {
             int count = wheelData.Length;
             string[] wheelPersistentDatas = persistentData.Split(';');
-            float fMult = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().globalFrictionAdjustment;
+            float fMult = KSPWheelSettings.globalFrictionAdjustment;
             for (int i = 0; i < count; i++)
             {
                 wheelData[i].locateTransform(part.transform);
@@ -524,7 +546,7 @@ namespace KSPWheel
                 wheelData[i].wheel.surfaceFrictionCoefficient = frictionMult * fMult * frictionControl;
                 wheelData[i].wheel.forwardFrictionCoefficient = forwardFriction;
                 wheelData[i].wheel.sideFrictionCoefficient = sidewaysFriction;
-                wheelData[i].wheel.rollingResistance = rollingResistance;
+                wheelData[i].wheel.rollingResistance = rollingResistance * rollingResistanceScalingFactor;
                 wheelData[i].wheel.rotationalResistance = rotationalResistance;
                 if (!string.IsNullOrEmpty(persistentData))
                 {
@@ -713,7 +735,7 @@ namespace KSPWheel
 
         public float GetModuleCost(float defaultCost, ModifierStagingSituation sit)
         {
-            return -defaultCost + Mathf.Pow(scale, 3) * defaultCost;
+            return -defaultCost + Mathf.Pow(scale, KSPWheelSettings.partCostScalingPower) * defaultCost;
         }
 
         public ModifierChangeWhen GetModuleCostChangeWhen()
@@ -723,7 +745,7 @@ namespace KSPWheel
 
         public float GetModuleMass(float defaultMass, ModifierStagingSituation sit)
         {
-            return -defaultMass + Mathf.Pow(scale, 3) * defaultMass;
+            return -defaultMass + Mathf.Pow(scale, KSPWheelSettings.partMassScalingPower) * defaultMass;
         }
 
         public ModifierChangeWhen GetModuleMassChangeWhen()
@@ -896,10 +918,10 @@ namespace KSPWheel
 
         private void onScaleUpdated()
         {
-            if (HighLogic.CurrentGame != null)//should not happen for on start
+            if (HighLogic.CurrentGame != null)//leave part prefabs unscaled during initial game load
             {
-                KSPWheelScaleSettings scales = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelScaleSettings>();
                 float localScale = scale * part.rescaleFactor;
+<<<<<<< Updated upstream
                 partMassScaleFactor = Mathf.Pow(localScale, scales.partMassScalingPower);
                 partCostScaleFactor = Mathf.Pow(localScale, scales.partCostScalingPower);
                 wheelMassScaleFactor = Mathf.Pow(localScale, scales.wheelMassScalingPower);
@@ -908,6 +930,17 @@ namespace KSPWheel
                 motorMaxRPMScalingFactor = Mathf.Pow(localScale, scales.motorMaxRPMScalingPower);
                 motorPowerScalingFactor = Mathf.Pow(localScale, scales.motorPowerScalingPower);
                 motorTorqueScalingFactor = Mathf.Pow(localScale, scales.motorTorqueScalingPower);
+=======
+                float localWidth = width;
+                //part cost, part mass, and wheel mass are scaled where they are used, and are not affected by width
+                wheelMaxLoadScalingFactor = Mathf.Pow(localScale, KSPWheelSettings.wheelMaxLoadScalingPower) * localWidth;
+                wheelMaxSpeedScalingFactor = Mathf.Pow(localScale, KSPWheelSettings.wheelMaxSpeedScalingPower);
+                motorMaxRPMScalingFactor = Mathf.Pow(localScale, KSPWheelSettings.motorMaxRPMScalingPower);
+                motorPowerScalingFactor = Mathf.Pow(localScale, KSPWheelSettings.motorPowerScalingPower) * localWidth;
+                motorTorqueScalingFactor = Mathf.Pow(localScale, KSPWheelSettings.motorTorqueScalingPower) * localWidth;
+                //excludes rescaleFactor, so that the configured value is unchanged on parts at their default scale
+                rollingResistanceScalingFactor = Mathf.Pow(scale, KSPWheelSettings.rollingResistanceScalingPower);
+>>>>>>> Stashed changes
             }
             if (wheelData != null)
             {
@@ -1279,7 +1312,7 @@ namespace KSPWheel
 
             public float scaledMass(float scaleFactor)
             {
-                return Mathf.Pow(scaleFactor, HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelScaleSettings>().wheelMassScalingPower) * wheelMass;
+                return Mathf.Pow(scaleFactor, KSPWheelSettings.wheelMassScalingPower) * wheelMass;
             }
 
             public float scaledRadius(float scaleFactor)

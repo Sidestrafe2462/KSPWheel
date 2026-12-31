@@ -16,8 +16,12 @@ namespace KSPWheel
 
         public void Awake()
         {
+            //pick up any changes made to settings.cfg since the last scene
+            KSPWheelSettings.load();
+            KSPWheelPowerShare.reset();
+            KSPWheelSteeringTransfer.reset();
             Texture2D tex;
-            if (HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().debugMode && HighLogic.LoadedSceneIsFlight && debugAppButton==null)
+            if (KSPWheelSettings.debugMode && HighLogic.LoadedSceneIsFlight && debugAppButton==null)
             {
                 tex = GameDatabase.Instance.GetTexture("Squad/PartList/SimpleIcons/RDIcon_fuelSystems-highPerformance", false);
                 debugAppButton = ApplicationLauncher.Instance.AddModApplication(debugGuiEnable, debugGuiDisable, null, null, null, null, ApplicationLauncher.AppScenes.FLIGHT, tex);

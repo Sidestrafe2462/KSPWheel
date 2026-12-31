@@ -145,8 +145,9 @@ namespace KSPWheel
         public bool showGUIStats = true;
 
         public float torqueOutput;
-        private float scaledMaxTorque = 0f;//actual post-scaling max torque
-        private float scaledMaxRPM = 0f;
+        protected float scaledMaxTorque = 0f;//actual post-scaling max torque
+        protected float scaledMaxRPM = 0f;
+        protected float steeringInput = 0f;//tank steering input for this motor during the current tick, 0 if not steering
         private float peakInputPower = 0f;
         private float minInputPower = 0f;
         private float powerConversion = 65f;
@@ -269,8 +270,7 @@ namespace KSPWheel
                     invertSteering = !part.symmetryCounterparts[0].GetComponent<KSPWheelMotor>().invertSteering;
                 }
             }
-            ConfigNode config = GameDatabase.Instance.GetConfigNodes("KSPWHEELCONFIG")[0];
-            powerConversion = config.GetFloatValue("powerConversion", 65f);
+            powerConversion = KSPWheelSettings.powerConversion;
             calcPowerStats();
             Actions[nameof(steeringLockAction)].active = tankSteering && showGUISteerLock;
             Actions[nameof(steeringInvertAction)].active = tankSteering && showGUISteerInvert;
@@ -318,7 +318,7 @@ namespace KSPWheel
             Fields[nameof(steeringLocked)].guiActive = Fields[nameof(steeringLocked)].guiActiveEditor = tankSteering && show && showGUISteerLock;
             Fields[nameof(halfTrackSteering)].guiActive = Fields[nameof(halfTrackSteering)].guiActiveEditor = tankSteering && show && showGUIHalfTrack;
 
-            Fields[nameof(gearRatio)].guiActive = Fields[nameof(gearRatio)].guiActiveEditor = show && HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().manualGearing && showGUIGearRatio;
+            Fields[nameof(gearRatio)].guiActive = Fields[nameof(gearRatio)].guiActiveEditor = show && KSPWheelSettings.manualGearing && showGUIGearRatio;
 
             Fields[nameof(maxDrivenSpeed)].guiActive = Fields[nameof(maxDrivenSpeed)].guiActiveEditor = show && showGUIStats;
             Fields[nameof(motorCurRPM)].guiActive = Fields[nameof(motorCurRPM)].guiActiveEditor = show && showGUIStats;
@@ -341,6 +341,7 @@ namespace KSPWheel
             float fI = part.vessel.ctrlState.wheelThrottle + part.vessel.ctrlState.wheelThrottleTrim;
             if (motorLocked) { fI = 0; }
             if (invertMotor) { fI = -fI; }
+            steeringInput = 0f;
             if (tankSteering && !steeringLocked && !motorLocked)
             {
                 float rI = -(part.vessel.ctrlState.wheelSteer + part.vessel.ctrlState.wheelSteerTrim);
@@ -353,11 +354,12 @@ namespace KSPWheel
                         rI = -rI;
                     }
                 }
-                if (Mathf.Sign(wheel.rpm) !=Mathf.Sign(rI) && rI != 0)//if rI is commanding the wheel to slow down, also apply brakes, inversely proportional to 
+                steeringInput = rI;
+                if (Mathf.Sign(wheel.rpm) !=Mathf.Sign(rI) && rI != 0)//if rI is commanding the wheel to slow down, also apply brakes
                 {
-                    wheel.brakeTorque += (1 - torqueCurve.Evaluate(Mathf.Abs(wheel.rpm * gearRatio) / scaledMaxRPM)) * scaledMaxTorque * Mathf.Abs(rI);
+                    wheel.brakeTorque += getSteeringBrakeTorque(rI);
                 }
-                fI += rI;
+                fI = getSteeringDrive(fI, rI);
             }
             fI = Mathf.Clamp(fI, -1, 1);
             fI *= motorOutput * 0.01f;//motor limiting...
@@ -373,6 +375,27 @@ namespace KSPWheel
             //powerInKW = guiResourceUse * powerConversion; // this is the -actual- input power, but we need the pre-integration input power for the given RPM to derive efficiency
             powerInKW = minInputPower + torquePercent * (peakInputPower - minInputPower);//the actual calcualted input power for the output torque
             powerEff = (powerInKW <= 0 ? 0 : powerOutKW / powerInKW) * 100f;//finally, the efficiency of the raw output and input power values
+        }
+
+        /// <summary>
+        /// Return the motor input after steering is applied.  Will be clamped to -1...1 by the caller.
+        /// </summary>
+        /// <param name="fI">throttle input for this motor</param>
+        /// <param name="rI">steering input for this motor</param>
+        protected virtual float getSteeringDrive(float fI, float rI)
+        {
+            return fI + rI;
+        }
+
+        /// <summary>
+        /// Return the brake torque to apply when steering is commanding this wheel to slow down.  Inversely proportional to the torque curve.
+        /// </summary>
+        /// <param name="rI">steering input for this motor</param>
+        protected virtual float getSteeringBrakeTorque(float rI)
+        {
+            //limited to zero or higher, as torque curves may go above 1; a negative value would be applied as positive brake torque
+            float brakePercent = Mathf.Max(0f, 1f - torqueCurve.Evaluate(Mathf.Abs(wheel.rpm * gearRatio) / scaledMaxRPM));
+            return brakePercent * scaledMaxTorque * Mathf.Abs(rI);
         }
 
         protected void integrateMotorEuler(float fI, float motorRPM)
@@ -449,7 +472,10 @@ namespace KSPWheel
 
             float radius = wheelData.scaledRadius(part.rescaleFactor * controller.scale);
             maxDrivenSpeed = radius * (scaledMaxRPM / gearRatio) * rpmToRad;
-            calcPowerStats(scaledMaxTorque, scaledMaxRPM, motorEfficiency, motorPowerFactor, out peakInputPower, out minInputPower);            
+            //input power is derived from the unscaled motor stats, and then scaled by its own configured power
+            calcPowerStats(maxMotorTorque, maxRPM, motorEfficiency, motorPowerFactor, out peakInputPower, out minInputPower);
+            peakInputPower *= controller.motorPowerScalingFactor;
+            minInputPower *= controller.motorPowerScalingFactor;
             maxECDraw = peakInputPower / powerConversion;
         }
 
@@ -510,19 +536,33 @@ namespace KSPWheel
             return wWheel * radToRPM * gearRatio;
         }
 
+        /// <summary>
+        /// Should this motor split limited EC with the other motors on the vessel?
+        /// </summary>
+        protected virtual bool sharesPower { get { return true; } }
+
         protected float updateResourceDrain(float ecs)
         {
             float percent = 1f;
             guiResourceUse = 0f;
             if (ecs > 0)
             {
-                float drain = ecs * Time.fixedDeltaTime;
+                double drain = ecs * Time.fixedDeltaTime;
                 if (drain > 0)
                 {
-                    float used = part.RequestResource("ElectricCharge", drain);
+                    double share = 1d;
+                    if (sharesPower)
+                    {
+                        //if there is not enough EC for every motor on the vessel, only draw this motor's share of it
+                        double available, max;
+                        part.GetConnectedResourceTotals(PartResourceLibrary.ElectricityHashcode, out available, out max);
+                        if (CheatOptions.InfiniteElectricity) { available = double.MaxValue; }
+                        share = KSPWheelPowerShare.getShare(vessel, this, drain, available, Time.fixedTime, Time.fixedDeltaTime);
+                    }
+                    double used = part.RequestResource(PartResourceLibrary.ElectricityHashcode, drain * share);
                     if (used != drain)
                     {
-                        percent = used / drain;
+                        percent = (float)(used / drain);
                     }
                     guiResourceUse = percent * ecs;
                 }

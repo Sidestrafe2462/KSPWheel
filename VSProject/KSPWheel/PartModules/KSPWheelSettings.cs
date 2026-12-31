@@ -1,121 +1,163 @@
 ﻿using System;
+using System.Globalization;
+using System.IO;
+using UnityEngine;
 
 namespace KSPWheel
 {
-    public class KSPWheelSettings : GameParameters.CustomParameterNode
+    /// <summary>
+    /// Global settings for the mod, read from GameData/KSPWheel/settings.cfg.<para/>
+    /// The file is re-read from disk on every editor and flight scene load (see KSPWheelLauncher), so edits do not require a game restart.<para/>
+    /// Any value that is missing or cannot be parsed uses the default given in load().<para/>
+    /// If the file does not exist, it is created from the copy of settings.cfg that is embedded in the DLL when it is built.
+    /// The defaults given in load() should be kept the same as the values in that file.
+    /// </summary>
+    public static class KSPWheelSettings
     {
+        private const string FILE_PATH = "GameData/KSPWheel/settings.cfg";
+        private const string NODE_NAME = "KSPWHEELSETTINGS";
+        private const string RESOURCE_NAME = "KSPWheel.settings.cfg";
 
-        [GameParameters.CustomParameterUI("Manual Gear Selection", toolTip = "If enabled motors will have multiple gear ratios available (configurable).")]
-        public bool manualGearing = true;
+        //basic options
+        public static bool manualGearing;
+        public static bool wheelDustEffects;
+        public static float wheelDustPower;
+        public static KSPWheelWearType wearType;
+        public static bool debugMode;
+        public static bool enableFrictionControl;
+        public static float globalFrictionAdjustment;
+        public static float powerConversion;
 
-        [GameParameters.CustomParameterUI("Wheel Dust Effects", toolTip = "If enabled wheels will kick up dust when traversing terrain.")]
-        public bool wheelDustEffects = true;
+        //damage options
+        public static float stressDamageMultiplier;
+        public static float speedDamageMultiplier;
+        public static float slipDamageMultiplier;
+        public static float motorDamageMultiplier;
+        public static float motorHeatMultiplier;
 
-        [GameParameters.CustomFloatParameterUI("Wheel Dust Power", minValue = 0, maxValue = 4, stepCount = 15, displayFormat = "F2", toolTip = "Increases or decreases dust emission rate. 1=standard, 0=off")]
-        public float wheelDustPower = 1f;
+        //scaling options
+        public static float partMassScalingPower;
+        public static float partCostScalingPower;
+        public static float wheelMassScalingPower;
+        public static float wheelMaxSpeedScalingPower;
+        public static float wheelMaxLoadScalingPower;
+        public static float rollingResistanceScalingPower;
+        public static float motorTorqueScalingPower;
+        public static float motorPowerScalingPower;
+        public static float motorMaxRPMScalingPower;
 
-        [GameParameters.CustomParameterUI("Wear and Damage", toolTip = "Wear and damage model.\nNone = No wheel wear or breakage.\nSimple = Stock equivalent, break on impact/over-stress.\nAdvanced = Time, speed, load, heat, and impact based wheel wear + breakage.")]
-        public KSPWheelWearType wearType = KSPWheelWearType.SIMPLE;
+        //guarantees that settings are populated before first use, regardless of scene
+        static KSPWheelSettings()
+        {
+            load();
+        }
 
-        [GameParameters.CustomParameterUI("Enable Debugging", toolTip = "If enabled debug tools will be available in the app-launcher bar..")]
-        public bool debugMode = false;
+        public static void load()
+        {
+            string path = KSPUtil.ApplicationRootPath + FILE_PATH;
+            if (!File.Exists(path)) { writeDefaultFile(path); }
+            ConfigNode file = ConfigNode.Load(path);
+            ConfigNode node = file == null ? null : file.GetNode(NODE_NAME);
+            if (node == null)
+            {
+                MonoBehaviour.print("KSPWheel: No " + NODE_NAME + " node found in " + FILE_PATH + ", using default settings.");
+                node = new ConfigNode(NODE_NAME);
+            }
 
-        [GameParameters.CustomParameterUI("Enable Friction Control", toolTip = "If enabled, per-part friction controls will be available.\n "+
-            "WARNING: Adjustments to friction are un-supported, and may cause instability.  You are on your own for support if you adjust these settings.")]
-        public bool enableFrictionControl = false;
+            manualGearing = getBool(node, "manualGearing", true);
+            wheelDustEffects = getBool(node, "wheelDustEffects", true);
+            wheelDustPower = getFloat(node, "wheelDustPower", 0.5f);
+            wearType = getWearType(node, "wearType", KSPWheelWearType.SIMPLE);
+            debugMode = getBool(node, "debugMode", false);
+            enableFrictionControl = getBool(node, "enableFrictionControl", true);
+            globalFrictionAdjustment = getFloat(node, "globalFrictionAdjustment", 1f);
+            powerConversion = getFloat(node, "powerConversion", 70f);
 
-        [GameParameters.CustomFloatParameterUI("Global Friction Multiplier", minValue = 0, maxValue = 4, stepCount = 15, displayFormat = "F2", toolTip = "Increases or decreases friction for all wheels/legs. 0 = No friction, 1 = Standard, 2 = 2x standard, etc...\n " +
-            "WARNING: Adjustments to friction are un-supported, and may cause instability.  You are on your own for support if you adjust these settings.")]
-        public float globalFrictionAdjustment = 1f;
+            stressDamageMultiplier = getFloat(node, "stressDamageMultiplier", 0.8f);
+            speedDamageMultiplier = getFloat(node, "speedDamageMultiplier", 0f);
+            slipDamageMultiplier = getFloat(node, "slipDamageMultiplier", 1f);
+            motorDamageMultiplier = getFloat(node, "motorDamageMultiplier", 0f);
+            motorHeatMultiplier = getFloat(node, "motorHeatMultiplier", 1f);
 
-        public override string Section { get { return "KSPWheel"; } }
+            partMassScalingPower = getFloat(node, "partMassScalingPower", 3f);
+            partCostScalingPower = getFloat(node, "partCostScalingPower", 1f);
+            wheelMassScalingPower = getFloat(node, "wheelMassScalingPower", 2.8f);
+            wheelMaxSpeedScalingPower = getFloat(node, "wheelMaxSpeedScalingPower", 0.8f);
+            wheelMaxLoadScalingPower = getFloat(node, "wheelMaxLoadScalingPower", 3f);
+            rollingResistanceScalingPower = getFloat(node, "rollingResistanceScalingPower", 1f);
+            motorTorqueScalingPower = getFloat(node, "motorTorqueScalingPower", 3.2f);
+            motorPowerScalingPower = getFloat(node, "motorPowerScalingPower", 3.2f);
+            motorMaxRPMScalingPower = getFloat(node, "motorMaxRPMScalingPower", 0f);
+        }
 
-        public override int SectionOrder { get { return 1; } }
+        /// <summary>
+        /// Create settings.cfg with the default values.  Only called if the file does not exist; never overwrites.
+        /// </summary>
+        private static void writeDefaultFile(string path)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                using (Stream source = typeof(KSPWheelSettings).Assembly.GetManifestResourceStream(RESOURCE_NAME))
+                using (FileStream target = new FileStream(path, FileMode.CreateNew))
+                {
+                    source.CopyTo(target);
+                }
+                MonoBehaviour.print("KSPWheel: Created default settings file " + FILE_PATH);
+            }
+            catch (Exception e)//e.g. read-only install folder; not critical, as default settings will be used
+            {
+                MonoBehaviour.print("KSPWheel: Could not create " + FILE_PATH + ": " + e.Message);
+            }
+        }
 
-        public override string Title { get { return "Basic Options"; } }
+        private static bool getBool(ConfigNode node, string name, bool defaultValue)
+        {
+            string value = node.GetValue(name);
+            if (value == null) { return defaultValue; }
+            bool result;
+            if (bool.TryParse(value, out result)) { return result; }
+            logInvalid(name, value, defaultValue);
+            return defaultValue;
+        }
 
-        public override GameParameters.GameMode GameMode { get { return GameParameters.GameMode.ANY; } }
+        private static float getFloat(ConfigNode node, string name, float defaultValue)
+        {
+            string value = node.GetValue(name);
+            if (value == null) { return defaultValue; }
+            float result;
+            if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out result)) { return result; }
+            logInvalid(name, value, defaultValue);
+            return defaultValue;
+        }
 
-        public override bool HasPresets { get { return false; } }
+        private static KSPWheelWearType getWearType(ConfigNode node, string name, KSPWheelWearType defaultValue)
+        {
+            string value = node.GetValue(name);
+            if (value == null) { return defaultValue; }
+            KSPWheelWearType result;
+            //IsDefined check is needed as TryParse accepts any integer
+            if (Enum.TryParse(value, true, out result) && Enum.IsDefined(typeof(KSPWheelWearType), result)) { return result; }
+            logInvalid(name, value, defaultValue);
+            return defaultValue;
+        }
 
-        public override string DisplaySection { get { return "KSPWheel"; } }
-
+        private static void logInvalid(string name, string value, object defaultValue)
+        {
+            MonoBehaviour.print("KSPWheel: Invalid value '" + value + "' for " + name + " in " + FILE_PATH + ", using default: " + defaultValue);
+        }
     }
 
-    public class KSPWheelScaleSettings : GameParameters.CustomParameterNode
+    /// <summary>
+    /// Loads the settings once during game startup, so that settings.cfg is created right away on a new install.
+    /// </summary>
+    [KSPAddon(KSPAddon.Startup.Instantly, true)]
+    public class KSPWheelSettingsLoader : MonoBehaviour
     {
-
-        [GameParameters.CustomFloatParameterUI("Part Mass Scale Power", minValue = 1, maxValue = 4, stepCount = 11, displayFormat = "F2", toolTip = "Sets the exponent to which part mass is scaled when scaling up or down")]
-        public float partMassScalingPower = 3f;
-
-        [GameParameters.CustomFloatParameterUI("Part Cost Scale Power", minValue = 1, maxValue = 4, stepCount = 11, displayFormat = "F2", toolTip = "Sets the exponent to which part cost is scaled when scaling up or down")]
-        public float partCostScalingPower = 3f;
-
-        [GameParameters.CustomFloatParameterUI("Wheel Mass Scale Power", minValue = 1, maxValue = 4, stepCount = 11, displayFormat = "F2", toolTip = "Sets the exponent to which wheel mass is scaled when scaling up or down")]
-        public float wheelMassScalingPower = 3f;
-
-        [GameParameters.CustomFloatParameterUI("Wheel Max Speed Scale Power", minValue = 0, maxValue = 4, stepCount = 15, displayFormat = "F2", toolTip = "Sets the exponent to which wheel max safe speed is scaled when scaling up or down")]
-        public float wheelMaxSpeedScalingPower = 1f;
-
-        [GameParameters.CustomFloatParameterUI("Wheel Max Load Scale Power", minValue = 1, maxValue = 4, stepCount = 11, displayFormat = "F2", toolTip = "Sets the exponent to which wheel min/max load are scaled when scaling up or down")]
-        public float wheelMaxLoadScalingPower = 3f;
-
-        [GameParameters.CustomFloatParameterUI("Wheel Rolling Resistance Scale Power", minValue = 1, maxValue = 4, stepCount = 11, displayFormat = "F2", toolTip = "Sets the exponent to which rolling resistance is scaled when scaling up or down")]
-        public float rollingResistanceScalingPower = 1f;
-
-        [GameParameters.CustomFloatParameterUI("Motor Torque Scale Power", minValue = 1, maxValue = 4, stepCount = 11, displayFormat = "F2", toolTip = "Sets the exponent to which motor torque is scaled when scaling up or down")]
-        public float motorTorqueScalingPower = 3f;
-
-        [GameParameters.CustomFloatParameterUI("Motor Power Scale Power", minValue = 1, maxValue = 4, stepCount = 11, displayFormat = "F2", toolTip = "Sets the exponent to which motor power draw is scaled when scaling up or down")]
-        public float motorPowerScalingPower = 3f;
-
-        [GameParameters.CustomFloatParameterUI("Motor RPM Scale Power", minValue = 0, maxValue = 4, stepCount = 15, displayFormat = "F2", toolTip = "Sets the exponent to which motor max rpm is scaled when scaling up or down")]
-        public float motorMaxRPMScalingPower = 0f;
-
-        public override string Section { get { return "KSPWheel"; } }
-
-        public override int SectionOrder { get { return 3; } }
-
-        public override string Title { get { return "Scaling Options"; } }
-
-        public override GameParameters.GameMode GameMode { get { return GameParameters.GameMode.ANY; } }
-
-        public override bool HasPresets { get { return false; } }
-
-        public override string DisplaySection { get { return "KSPWheel"; } }
-
-    }
-
-    public class KSPWheelWearSettings : GameParameters.CustomParameterNode
-    {
-
-        [GameParameters.CustomFloatParameterUI("Wheel Stress Damage Rate", minValue = 0, maxValue = 4, stepCount = 40, displayFormat = "F2", toolTip = "Determines how quickly wheels break from being overloaded or absorbing impact forces.  Lower values result in increased load and impact stress tolerance, setting to zero disables stress based damage.")]
-        public float stressDamageMultiplier = 1f;
-
-        [GameParameters.CustomFloatParameterUI("Wheel Speed Damage Rate", minValue = 0, maxValue = 4, stepCount = 40, displayFormat = "F2", toolTip = "Determines how quickly wheels break from being driven past their maximum safe speed.  Lower values result in increased over-speed tolerance, setting to zero disables speed based damage.\nIn advanced wear mode this setting influences the overall rate of wheel wear accumulation that is contributed to speed.")]
-        public float speedDamageMultiplier = 1f;
-
-        [GameParameters.CustomFloatParameterUI("Wheel Slip Damage Rate", minValue = 0, maxValue = 4, stepCount = 40, displayFormat = "F2", toolTip = "ADVANCED WEAR MODE ONLY\nDetermines how quickly wheels accumulate wear from wheel slip.  Lower values result in increased slip tolerance, setting to zero disables slip based damage.")]
-        public float slipDamageMultiplier = 1f;
-
-        [GameParameters.CustomFloatParameterUI("Motor Use Wear Rate", minValue = 0, maxValue = 4, stepCount = 40, displayFormat = "F2", toolTip = "ADVANCED WEAR MODE ONLY\nDetermines how quickly motors accumulate wear from standard use.  Lower values result in increased motor lifespan, setting to zero disables use based damage.")]
-        public float motorDamageMultiplier = 1f;
-
-        [GameParameters.CustomFloatParameterUI("Motor Heat Output Rate", minValue = 0, maxValue = 4, stepCount = 40, displayFormat = "F2", toolTip = "ADVANCED WEAR MODE ONLY\nDetermines how much heat motors output wear from being used.  Lower values result in decreased motor heat output, setting to zero disables motor heat output.")]
-        public float motorHeatMultiplier = 1f;
-
-        public override string Section { get { return "KSPWheel"; } }
-
-        public override int SectionOrder { get { return 2; } }
-
-        public override string Title { get { return "Damage Options"; } }
-
-        public override GameParameters.GameMode GameMode { get { return GameParameters.GameMode.ANY; } }
-
-        public override bool HasPresets { get { return false; } }
-
-        public override string DisplaySection { get { return "KSPWheel"; } }
-
+        public void Awake()
+        {
+            KSPWheelSettings.load();
+        }
     }
 
     public enum KSPWheelWearType
