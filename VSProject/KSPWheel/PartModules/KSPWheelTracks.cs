@@ -81,6 +81,52 @@ namespace KSPWheel
             }
         }
 
+        /// <summary>
+        /// If true, the length slider is available in the editor.  Config only.  Disabled by default, as it depends on how the model is set up.
+        /// </summary>
+        [KSPField]
+        public bool allowLengthScaling = false;
+
+        [KSPField]
+        public float minLength = 0.9f;
+
+        [KSPField]
+        public float maxLength = 1.5f;
+
+        /// <summary>
+        /// Length of the track compared to its default.  Changes the spacing of the wheels, but not their size.
+        /// </summary>
+        [KSPField(guiName = "Length", guiActive = false, guiActiveEditor = false, isPersistant = true, guiUnits = "x"),
+         UI_FloatEdit(suppressEditorShipModified = true, minValue = 0.9f, maxValue = 1.5f, incrementLarge = 0.25f, incrementSmall = 0.05f, incrementSlide = 0.01f, sigFigs = 2)]
+        public float lengthScale = 1f;
+
+        /// <summary>
+        /// If true, the road wheel slider is available in the editor.  Config only.  Disabled by default, as it depends on how the model is set up.
+        /// </summary>
+        [KSPField]
+        public bool allowWheelCount = false;
+
+        [KSPField]
+        public float minWheelCount = 3f;
+
+        /// <summary>
+        /// Upper limit for the number of road wheels.  May be further limited by the length of the track.
+        /// </summary>
+        [KSPField]
+        public float maxWheelCount = 12f;
+
+        /// <summary>
+        /// Number of road wheels.  Zero uses the default number for the model.
+        /// </summary>
+        [KSPField(guiName = "Road Wheels", guiActive = false, guiActiveEditor = false, isPersistant = true),
+         UI_FloatRange(minValue = 3f, maxValue = 12f, stepIncrement = 1f, suppressEditorShipModified = true)]
+        public float roadWheelCount = 0f;
+
+        private KSPWheelTrackLength trackLengthHandler;
+        private KSPWheelRoadWheels roadWheelHandler;
+
+        private float beltFactor { get { return trackLengthHandler == null ? 1f : trackLengthHandler.beltFactor; } }
+
         private float factorSum;
         private float[] shares;
         private SkinnedMeshRenderer smr;
@@ -93,12 +139,115 @@ namespace KSPWheel
             base.OnStart(state);
             Fields[nameof(invertTrackTexture)].uiControlEditor.onFieldChanged = invertTrackTextureClicked;
             Fields[nameof(trackLength)].guiActiveEditor = KSPWheelSettings.debugMode;
+            Fields[nameof(lengthScale)].uiControlEditor.onFieldChanged = onLengthAdjusted;
+            UI_FloatEdit lengthEdit = (UI_FloatEdit)Fields[nameof(lengthScale)].uiControlEditor;
+            lengthEdit.minValue = minLength;
+            lengthEdit.maxValue = maxLength;
+            Fields[nameof(roadWheelCount)].uiControlEditor.onFieldChanged = onWheelCountAdjusted;
+        }
+
+        public void Start()
+        {
+            //done here rather than in OnStart, so that all of the other modules have found their transforms
+            if (!allowLengthScaling && roadWheelHandler == null) { return; }
+            try
+            {
+                if (!allowLengthScaling) { lengthScale = minLength = maxLength = 1f; }
+                trackLengthHandler = new KSPWheelTrackLength(part, controller, smrIndex);
+                setLength(lengthScale);
+            }
+            catch (Exception e)
+            {
+                MonoBehaviour.print("KSPWheel: Could not set up length scaling for part " + part.name + ": " + e);
+                trackLengthHandler = null;
+                roadWheelHandler = null;
+                Fields[nameof(lengthScale)].guiActiveEditor = Fields[nameof(roadWheelCount)].guiActiveEditor = false;
+            }
+        }
+
+        public void LateUpdate()
+        {
+            if (roadWheelHandler != null && trackLengthHandler != null) { roadWheelHandler.update(); }
+        }
+
+        /// <summary>
+        /// Called by the controller while it is creating its wheels.
+        /// </summary>
+        internal void setupRoadWheels(KSPWheelBase controller, List<KSPWheelBase.KSPWheelData> wheelData)
+        {
+            if (!allowWheelCount) { return; }
+            try
+            {
+                roadWheelHandler = new KSPWheelRoadWheels(part, controller, wheelData);
+                if (roadWheelCount <= 0) { roadWheelCount = roadWheelHandler.defaultCount; }
+                limitWheelCount(allowLengthScaling ? Mathf.Clamp(lengthScale, minLength, maxLength) : 1f);
+                if (HighLogic.LoadedSceneIsFlight) { roadWheelHandler.setupWheels(wheelData, (int)roadWheelCount); }
+            }
+            catch (Exception e)
+            {
+                MonoBehaviour.print("KSPWheel: Could not set up the road wheels for part " + part.name + ": " + e);
+                roadWheelHandler = null;
+                allowWheelCount = false;
+            }
+        }
+
+        private void limitWheelCount(float length)
+        {
+            int min = roadWheelHandler.getMinCount(minWheelCount);
+            int max = Mathf.Max(min, roadWheelHandler.getMaxCount(length, maxWheelCount));
+            roadWheelCount = Mathf.Clamp(Mathf.Round(roadWheelCount), min, max);
+            if (HighLogic.LoadedSceneIsEditor) { this.updateUIFloatRangeControl(nameof(roadWheelCount), roadWheelCount, min, max, 1f); }
+        }
+
+        private void onWheelCountAdjusted(BaseField field, System.Object obj)
+        {
+            setLength(lengthScale);
+            foreach (Part p in part.symmetryCounterparts)
+            {
+                KSPWheelTracks tracks = p.GetComponent<KSPWheelTracks>();
+                tracks.roadWheelCount = roadWheelCount;
+                tracks.setLength(lengthScale);
+            }
+        }
+
+        public override void OnDestroy()
+        {
+            base.OnDestroy();
+            if (trackLengthHandler != null) { trackLengthHandler.destroy(); }
+        }
+
+        private void onLengthAdjusted(BaseField field, System.Object obj)
+        {
+            setLength(lengthScale);
+            foreach (Part p in part.symmetryCounterparts)
+            {
+                p.GetComponent<KSPWheelTracks>().setLength(lengthScale);
+            }
+        }
+
+        private void setLength(float newLength)
+        {
+            lengthScale = Mathf.Clamp(newLength, minLength, maxLength);
+            if (trackLengthHandler == null) { return; }
+            trackLengthHandler.apply(lengthScale);
+            if (roadWheelHandler != null)
+            {
+                if (HighLogic.LoadedSceneIsEditor)//cannot be changed in flight
+                {
+                    limitWheelCount(lengthScale);
+                    roadWheelHandler.setCount((int)roadWheelCount);
+                }
+                roadWheelHandler.apply(trackLengthHandler, lengthScale);
+            }
+            part.SendMessage("GeometryPartModuleRebuildMeshData", SendMessageOptions.DontRequireReceiver);//update FAR voxelization
         }
 
         internal override void onUIControlsUpdated(bool show)
         {
             base.onUIControlsUpdated(show);
             Fields[nameof(shareEC)].guiActive = Fields[nameof(shareEC)].guiActiveEditor = show;
+            Fields[nameof(lengthScale)].guiActiveEditor = show && allowLengthScaling;
+            Fields[nameof(roadWheelCount)].guiActiveEditor = show && allowWheelCount;
             Fields[nameof(steerBrake)].guiActive = Fields[nameof(steerBrake)].guiActiveEditor = show && tankSteering;
             Fields[nameof(steerBrakeRelease)].guiActive = Fields[nameof(steerBrakeRelease)].guiActiveEditor = show && tankSteering;
             Fields[nameof(steerBrakeFadeSpeed)].guiActive = Fields[nameof(steerBrakeFadeSpeed)].guiActiveEditor = show && tankSteering;
@@ -117,7 +266,7 @@ namespace KSPWheel
             base.preWheelFrameUpdate();
             if (mat != null && controller.wheelState==KSPWheelState.DEPLOYED)
             {
-                offset.x += (-trackVelocity * Time.deltaTime * trackDir) / (trackLength * part.rescaleFactor * controller.scale) * (invertTrackTexture ? -1 : 1);
+                offset.x += (-trackVelocity * Time.deltaTime * trackDir) / (trackLength * beltFactor * part.rescaleFactor * controller.scale) * (invertTrackTexture ? -1 : 1);
                 mat.SetTextureOffset("_MainTex", offset);
                 mat.SetTextureOffset("_BumpMap", offset);
             }
@@ -130,7 +279,7 @@ namespace KSPWheel
                 if (editorRotation && mat != null && controller.wheelState == KSPWheelState.DEPLOYED)
                 {
                     float trackVelocity = invertMotor? -1 : 1;
-                    offset.x += (-trackVelocity * Time.deltaTime * trackDir) / (trackLength * part.rescaleFactor * controller.scale) * (invertTrackTexture ? -1 : 1);
+                    offset.x += (-trackVelocity * Time.deltaTime * trackDir) / (trackLength * beltFactor * part.rescaleFactor * controller.scale) * (invertTrackTexture ? -1 : 1);
                     mat.SetTextureOffset("_MainTex", offset);
                     mat.SetTextureOffset("_BumpMap", offset);
                 }
@@ -149,7 +298,7 @@ namespace KSPWheel
             for (int i = 0; i < len; i++)
             {
                 wheel = controller.wheelData[i].wheel;
-                factors[i] = wheel.momentOfInertia / wheel.radius;
+                factors[i] = controller.wheelData[i].active ? wheel.momentOfInertia / wheel.radius : 0f;
                 factorSum += factors[i];
             }
             for (int i = 0; i < len; i++)
@@ -233,12 +382,19 @@ namespace KSPWheel
             int len = controller.wheelData.Length;
             for (int i = 0; i < len; i++)
             {
+                if (!controller.wheelData[i].active) { continue; }
                 wheel = controller.wheelData[i].wheel;
                 totalSystemTorque += wheel.angularVelocity * wheel.momentOfInertia;
             }
             for (int i = 0; i < len; i++)
             {
                 wheel = controller.wheelData[i].wheel;
+                if (!controller.wheelData[i].active)//removed by the user, only keep it at the same speed as the rest of the track
+                {
+                    wheel.motorTorque = wheel.brakeTorque = 0f;
+                    wheel.angularVelocity = this.wheel.linearVelocity / wheel.radius;
+                    continue;
+                }
                 wheel.motorTorque = shares[i] * totalMotorTorque;
                 wheel.brakeTorque = shares[i] * totalBrakeTorque;
                 wheel.angularVelocity = shares[i] * totalSystemTorque / wheel.momentOfInertia;

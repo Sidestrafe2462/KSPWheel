@@ -9,7 +9,7 @@
     <AppDesignerFolder>Properties</AppDesignerFolder>
     <RootNamespace>KSPWheel</RootNamespace>
     <AssemblyName>KSPWheel</AssemblyName>
-    <TargetFrameworkVersion>v4.0</TargetFrameworkVersion>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <TargetFrameworkProfile />
     <!-- KSP install to build against.  Can be overridden with msbuild /p:KSPManaged=path -->
@@ -23,6 +23,7 @@
     <DefineConstants>DEBUG;TRACE</DefineConstants>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
+    <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <DebugType>pdbonly</DebugType>
@@ -32,6 +33,7 @@
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
     <UseVSHostingProcess>false</UseVSHostingProcess>
+    <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Assembly-CSharp, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
@@ -109,6 +111,7 @@
     <Compile Include="PartModules\KSPWheelMultiMotorUI.cs" />
     <Compile Include="PartModules\KSPWheelPowerShare.cs" />
     <Compile Include="PartModules\KSPWheelRepulsor.cs" />
+    <Compile Include="PartModules\KSPWheelRoadWheels.cs" />
     <Compile Include="PartModules\KSPWheelRotation.cs" />
     <Compile Include="PartModules\KSPWheelSettings.cs" />
     <Compile Include="PartModules\KSPWheelSidedModel.cs" />
@@ -120,6 +123,7 @@
     <Compile Include="PartModules\KSPWheelSubmodule.cs" />
     <Compile Include="PartModules\KSPWheelSuspension.cs" />
     <Compile Include="PartModules\KSPWheelTextureSwitch.cs" />
+    <Compile Include="PartModules\KSPWheelTrackLength.cs" />
     <Compile Include="PartModules\KSPWheelTracks.cs" />
     <Compile Include="PartModules\KSPWheelTransformRemoval.cs" />
     <Compile Include="PartModules\KSPWheelTreadDirection.cs" />

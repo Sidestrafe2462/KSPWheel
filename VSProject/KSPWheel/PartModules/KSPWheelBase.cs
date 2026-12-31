@@ -124,6 +124,10 @@ namespace KSPWheel
          UI_FloatEdit(suppressEditorShipModified = true, minValue = 0.1f, maxValue = 10f, incrementLarge = 1f, incrementSmall = 0.25f, incrementSlide = 0.01f, sigFigs = 2)]
         public float scale = 1f;
 
+        [KSPField(guiName = "Width", guiActive = false, guiActiveEditor = true, isPersistant = true, guiUnits = "x"),
+         UI_FloatEdit(suppressEditorShipModified = true, minValue = 0.1f, maxValue = 10f, incrementLarge = 1f, incrementSmall = 0.25f, incrementSlide = 0.01f, sigFigs = 2)]
+        public float width = 1f;
+
         [KSPField]
         public string scalingTransform = string.Empty;
 
@@ -245,6 +249,7 @@ namespace KSPWheel
         //serialize in editor/etc, should fix cloned-parts starting with improperly offset nodes
         [SerializeField]
         private float prevScale = 1f;
+        private float prevWidth = 1f;
 
         private bool initializedWheels = false;
 
@@ -290,16 +295,14 @@ namespace KSPWheel
             Fields[nameof(wheelGroup)].guiActive = Fields[nameof(wheelGroup)].guiActiveEditor = showControls && showGUIWheelGroup;
             Fields[nameof(antiRoll)].guiActive = Fields[nameof(antiRoll)].guiActiveEditor = showControls && showGUIAntiRoll;
             Fields[nameof(scale)].guiActiveEditor = showControls && allowScaling && showGUIScale;
+            Fields[nameof(width)].guiActiveEditor = showControls && allowScaling && showGUIScale;
         }
 
         private void onScaleAdjusted(BaseField field, System.Object obj)
         {
-            setScale(scale, true);
+            setScale(scale, width, true);
             foreach (Part p in part.symmetryCounterparts)
             {
-<<<<<<< Updated upstream
-                p.GetComponent<KSPWheelBase>().setScale(scale, true);
-=======
                 p.GetComponent<KSPWheelBase>().setScale(scale, width, true);
             }
             //scale field suppresses the stock event, so fire it manually once all parts are updated; refreshes editor cost and mass
@@ -312,16 +315,16 @@ namespace KSPWheel
             foreach (Part p in part.symmetryCounterparts)
             {
                 p.GetComponent<KSPWheelBase>().setScale(scale, width, true);
->>>>>>> Stashed changes
             }
         }
 
-        private void setScale(float newScale, bool userInput)
+        private void setScale(float newScale, float newWidth, bool userInput)
         {
             scale = newScale;
+            width = newWidth;
             if (allowScaling)
             {
-                Vector3 scale = new Vector3(newScale, newScale, newScale);
+                Vector3 scale = new Vector3(newScale * newWidth, newScale, newScale);
                 Transform modelRoot = part.transform.FindRecursive("model");
                 if (!string.IsNullOrEmpty(scalingTransform))
                 {
@@ -345,6 +348,7 @@ namespace KSPWheel
                 scale = newScale = 1f;
             }
             prevScale = newScale;
+
             onScaleUpdated();
         }
 
@@ -408,6 +412,8 @@ namespace KSPWheel
             {
                 wheelDatas.Add(new KSPWheelData(wn));
             }
+            KSPWheelTracks tracks = part.GetComponent<KSPWheelTracks>();
+            if (tracks != null) { tracks.setupRoadWheels(this, wheelDatas); }//may add additional wheels to the end of the list
             wheelData = wheelDatas.ToArray();
 
             if (maxSpeed <= 0)
@@ -462,9 +468,6 @@ namespace KSPWheel
             ufe.minValue = minScale;
             ufe.maxValue = maxScale;
 
-<<<<<<< Updated upstream
-            bool frictionControlEnabled = HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().enableFrictionControl;
-=======
             Fields[nameof(width)].uiControlEditor.onFieldChanged = onWidthAdjusted;
             Fields[nameof(width)].guiActiveEditor = allowScaling;
             UI_FloatEdit ufe2 = (UI_FloatEdit)Fields[nameof(width)].uiControlEditor;
@@ -472,7 +475,6 @@ namespace KSPWheel
             ufe2.maxValue = maxScale;
 
             bool frictionControlEnabled = KSPWheelSettings.enableFrictionControl;
->>>>>>> Stashed changes
             Callback<BaseField, System.Object> frictionAction = delegate (BaseField a, System.Object b)
             {
                 float fMult = KSPWheelSettings.globalFrictionAdjustment;
@@ -541,14 +543,14 @@ namespace KSPWheel
                 if (HighLogic.LoadedSceneIsFlight)
                 {
                     CollisionManager.IgnoreCollidersOnVessel(vessel, wheelData[i].bumpStopCollider);
-                    wheelData[i].bumpStopCollider.enabled = currentWheelState == KSPWheelState.DEPLOYED || currentWheelState == KSPWheelState.BROKEN;
+                    wheelData[i].bumpStopCollider.enabled = wheelData[i].active && (currentWheelState == KSPWheelState.DEPLOYED || currentWheelState == KSPWheelState.BROKEN);
                 }
                 wheelData[i].wheel.surfaceFrictionCoefficient = frictionMult * fMult * frictionControl;
                 wheelData[i].wheel.forwardFrictionCoefficient = forwardFriction;
                 wheelData[i].wheel.sideFrictionCoefficient = sidewaysFriction;
                 wheelData[i].wheel.rollingResistance = rollingResistance * rollingResistanceScalingFactor;
                 wheelData[i].wheel.rotationalResistance = rotationalResistance;
-                if (!string.IsNullOrEmpty(persistentData))
+                if (!string.IsNullOrEmpty(persistentData) && i < wheelPersistentDatas.Length)//number of wheels may have been changed
                 {
                     wheelData[i].loadData(wheelPersistentDatas[i]);
                 }
@@ -646,6 +648,7 @@ namespace KSPWheel
                 KSPWheelCollider wheel;
                 for (int i = 0; i < len; i++)
                 {
+                    if (!wheelData[i].active) { continue; }
                     wheel = wheelData[i].wheel;
                     wheel.gravityVector = vessel.gravityForPos;
                     wheel.updateWheel();
@@ -684,7 +687,8 @@ namespace KSPWheel
                         for (int i = 0; i < len; i++)
                         {
                             wheel = wheelData[i].wheel;
-                            otherIndex = antiRollInvertIndices ? len - 1 - i : i;
+                            otherIndex = getAntiRollIndex(i, otherModule);
+                            if (otherIndex < 0) { continue; }
                             otherWheel = otherModule.wheelData[otherIndex].wheel;
                             if (wheel.isGrounded && otherWheel.isGrounded)
                             {
@@ -707,6 +711,25 @@ namespace KSPWheel
             }
 
             updateLandedState();
+        }
+
+        /// <summary>
+        /// Returns the index of the wheel on the symmetry counterpart that is opposite of the input wheel, or -1 if there is none.
+        /// </summary>
+        private int getAntiRollIndex(int index, KSPWheelBase otherModule)
+        {
+            int len = wheelData.Length;
+            int slot = wheelData[index].slot;
+            if (slot < 0)//default wheel; ignore any additional wheels, those are always last
+            {
+                if (!wheelData[index].active) { return -1; }
+                while (wheelData[len - 1].isExtra) { len--; }
+                return antiRollInvertIndices ? len - 1 - index : index;
+            }
+            int slots = 0;
+            for (int i = 0; i < len; i++) { slots = Mathf.Max(slots, wheelData[i].slot + 1); }
+            int otherSlot = antiRollInvertIndices ? slots - 1 - slot : slot;
+            return Array.FindIndex(otherModule.wheelData, m => m.slot == otherSlot);
         }
 
         /// <summary>
@@ -796,7 +819,7 @@ namespace KSPWheel
         {
             if (initializedScaling) { return; }
             initializedScaling = true;
-            setScale(scale, false);
+            setScale(scale, width, false);
         }
 
         private void updateSuspension()
@@ -881,7 +904,7 @@ namespace KSPWheel
                 for (int i = 0; i < len; i++)
                 {
                     if (wheelData[i].bumpStopCollider == null) { break; }//if one is not present, none will be, as something is not initialized yet;
-                    wheelData[i].bumpStopCollider.enabled = currentWheelState == KSPWheelState.DEPLOYED || currentWheelState == KSPWheelState.BROKEN;
+                    wheelData[i].bumpStopCollider.enabled = wheelData[i].active && (currentWheelState == KSPWheelState.DEPLOYED || currentWheelState == KSPWheelState.BROKEN);
                     wheelData[i].bumpStopMat.dynamicFriction = currentWheelState == KSPWheelState.DEPLOYED ? 0f : 1f;
                     wheelData[i].bumpStopMat.staticFriction = currentWheelState == KSPWheelState.DEPLOYED ? 0f : 1f;
                     wheelData[i].bumpStopCollider.material = wheelData[i].bumpStopMat;
@@ -921,16 +944,6 @@ namespace KSPWheel
             if (HighLogic.CurrentGame != null)//leave part prefabs unscaled during initial game load
             {
                 float localScale = scale * part.rescaleFactor;
-<<<<<<< Updated upstream
-                partMassScaleFactor = Mathf.Pow(localScale, scales.partMassScalingPower);
-                partCostScaleFactor = Mathf.Pow(localScale, scales.partCostScalingPower);
-                wheelMassScaleFactor = Mathf.Pow(localScale, scales.wheelMassScalingPower);
-                wheelMaxLoadScalingFactor = Mathf.Pow(localScale, scales.wheelMaxLoadScalingPower);
-                wheelMaxSpeedScalingFactor = Mathf.Pow(localScale, scales.wheelMaxSpeedScalingPower);
-                motorMaxRPMScalingFactor = Mathf.Pow(localScale, scales.motorMaxRPMScalingPower);
-                motorPowerScalingFactor = Mathf.Pow(localScale, scales.motorPowerScalingPower);
-                motorTorqueScalingFactor = Mathf.Pow(localScale, scales.motorTorqueScalingPower);
-=======
                 float localWidth = width;
                 //part cost, part mass, and wheel mass are scaled where they are used, and are not affected by width
                 wheelMaxLoadScalingFactor = Mathf.Pow(localScale, KSPWheelSettings.wheelMaxLoadScalingPower) * localWidth;
@@ -940,7 +953,6 @@ namespace KSPWheel
                 motorTorqueScalingFactor = Mathf.Pow(localScale, KSPWheelSettings.motorTorqueScalingPower) * localWidth;
                 //excludes rescaleFactor, so that the configured value is unchanged on parts at their default scale
                 rollingResistanceScalingFactor = Mathf.Pow(scale, KSPWheelSettings.rollingResistanceScalingPower);
->>>>>>> Stashed changes
             }
             if (wheelData != null)
             {
@@ -1193,13 +1205,25 @@ namespace KSPWheel
             public readonly float wheelWidth;
             public readonly float wheelMass;
             public readonly float suspensionTravel;
-            public readonly float loadShare;
             public readonly float offset;
             public readonly int indexInDuplicates;
             public readonly int symmetryIndex;
             public readonly string colliderType;
             public readonly bool complexBumpStop;
             #endregion
+            public float loadShare;
+            /// <summary>
+            /// False if this wheel was removed by the user, see KSPWheelRoadWheels
+            /// </summary>
+            public bool active = true;
+            /// <summary>
+            /// True if this wheel was added by the user, see KSPWheelRoadWheels
+            /// </summary>
+            public readonly bool isExtra = false;
+            /// <summary>
+            /// Position in the row of road wheels, if the number of wheels was changed by the user.  Otherwise -1.
+            /// </summary>
+            public int slot = -1;
             public KSPWheelCollider wheel;
             public Transform wheelTransform;
             public GameObject bumpStopGameObject;
@@ -1231,8 +1255,27 @@ namespace KSPWheel
                 complexBumpStop = node.GetBoolValue("complexBumpStop", false);
             }
 
+            /// <summary>
+            /// Create an additional wheel with the same stats as an existing wheel
+            /// </summary>
+            public KSPWheelData(KSPWheelData source, Transform transform)
+            {
+                wheelColliderName = transform.name;
+                colliderType = source.colliderType;
+                wheelRadius = source.wheelRadius;
+                wheelWidth = source.wheelWidth;
+                wheelMass = source.wheelMass;
+                suspensionTravel = source.suspensionTravel;
+                loadShare = source.loadShare;
+                offset = source.offset;
+                complexBumpStop = source.complexBumpStop;
+                wheelTransform = transform;
+                isExtra = true;
+            }
+
             public void locateTransform(Transform root)
             {
+                if (isExtra) { return; }//already known
                 wheelTransform = root.FindChildren(wheelColliderName)[indexInDuplicates];
                 WheelCollider wc = wheelTransform.GetComponent<WheelCollider>();
                 GameObject.Destroy(wc);
