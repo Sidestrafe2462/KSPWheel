@@ -252,6 +252,9 @@ namespace KSPWheel
         private float prevWidth = 1f;
 
         private bool initializedWheels = false;
+        private const float SettleSeconds = 0.5f;
+        private float settleRemaining = SettleSeconds;
+        internal bool settling { get { return settleRemaining > 0f; } }
 
         private bool initializedScaling = false;
 
@@ -278,6 +281,7 @@ namespace KSPWheel
                 {
                     m.springRating = springRating;
                     m.dampRatio = dampRatio;
+                    m.updateSpring = true;
                 }
             });
             updateSpring = true;
@@ -520,6 +524,34 @@ namespace KSPWheel
             part.SendMessage("GeometryPartModuleRebuildMeshData");
         }
 
+        public void OnPartUnpack()
+        {
+            settleRemaining = SettleSeconds;
+            updateSpring = true;
+        }
+
+        private void prepareSuspension()
+        {
+            if (!settling) { return; }
+            if ((!vessel.Landed && vessel.situation != Vessel.Situations.PRELAUNCH) || vessel.srfSpeed > 1d)
+            {
+                settleRemaining = 0f;
+                return;
+            }
+            if (settleRemaining < SettleSeconds) { return; }
+
+            // Load shares are relative within a part. Normalize across deployed wheels.
+            float shares = 0f;
+            foreach (var controller in vessel.FindPartModulesImplementing<KSPWheelBase>())
+            {
+                if (controller.wheelState != KSPWheelState.DEPLOYED || controller.wheelData == null) { continue; }
+                foreach (var data in controller.wheelData) { shares += data.loadShare; }
+            }
+            float weight = (float)(vessel.totalMass * vessel.gravityForPos.magnitude);
+            if (shares <= 0f || weight <= 0f) { settleRemaining = 0f; return; }
+            foreach (var data in wheelData) { data.wheel.initialSupport = weight * data.loadShare / shares; }
+        }
+
         /// <summary>
         /// Updates the wheel collider component physics if it is not broken or retracted
         /// </summary>
@@ -529,9 +561,10 @@ namespace KSPWheel
             {
                 return;
             }
-            if (TimeWarp.WarpMode == TimeWarp.Modes.HIGH && TimeWarp.CurrentRateIndex > 0)
+            if (vessel == null || vessel.packed || part.packed || vessel.HoldPhysics ||
+                (TimeWarp.WarpMode == TimeWarp.Modes.HIGH && TimeWarp.CurrentRateIndex > 0))
             {
-                //MonoBehaviour.print("Skipping wheel update from non-physics timewarp");
+                settleRemaining = SettleSeconds;
                 return;
             }
             if (!initializedWheels)
@@ -589,6 +622,7 @@ namespace KSPWheel
                     subModules[i].preWheelSuspensionCalc();
                 }
                 updateSuspension();
+                prepareSuspension();
                 for (int i = 0; i < subLen; i++)
                 {
                     subModules[i].preWheelPhysicsUpdate();
@@ -598,7 +632,9 @@ namespace KSPWheel
                 {
                     wheel = wheelData[i].wheel;
                     wheel.gravityVector = vessel.gravityForPos;
+                    wheel.settleWeight = settleRemaining / SettleSeconds;
                     wheel.updateWheel();
+                    if (wheel.isGrounded) { KSPWheelPhysicsWarp.GroundContact(vessel); }
                     if (wheel.contactColliderHit != null)
                     {
                         PhysicMaterial pm = wheel.contactColliderHit.material;
@@ -649,6 +685,7 @@ namespace KSPWheel
                 {
                     subModules[i].postWheelPhysicsUpdate();
                 }
+                settleRemaining = Mathf.Max(0f, settleRemaining - Time.fixedDeltaTime);
             }
 
             if (wheelRepairTimer < 1)
@@ -906,6 +943,10 @@ namespace KSPWheel
         internal void changeWheelState(KSPWheelState newState, KSPWheelSubmodule module, bool selfCallback = false)
         {
             KSPWheelState oldState = currentWheelState;
+            if (newState == KSPWheelState.DEPLOYED && oldState != newState)
+            {
+                settleRemaining = oldState == KSPWheelState.DEPLOYING ? SettleSeconds : 0f;
+            }
             currentWheelState = newState;
             this.persistentState = currentWheelState.ToString();
             int len = subModules.Count;
@@ -941,9 +982,6 @@ namespace KSPWheel
                         wheelData[i].wheel.brakeTorque = 0f;
                         wheelData[i].wheel.clearGroundedState();
                     }
-                    prevCollider = null;
-                    landedOnVessel = null;
-                    landedBiomeName = string.Empty;
                 }
             }
             if (HighLogic.LoadedSceneIsEditor || HighLogic.LoadedSceneIsFlight)
@@ -1048,7 +1086,6 @@ namespace KSPWheel
         {
             bool updateVesselLandedState = false;
             bool splashed = false;
-            bool wheelGrounded = false;
             Collider collider = null;
             int len = wheelData.Length;
             for (int i = 0; i < len; i++)
@@ -1061,16 +1098,13 @@ namespace KSPWheel
                 {
                     collider = wheelData[i].wheel.contactColliderHit;
                 }
-                if (wheelData[i].wheel.isGrounded)
-                {
-                    wheelGrounded = true;
-                }
             }
 
-            if (prevCollider != collider)//something has changed
+            bool contactChanged = prevCollider != collider;
+            if (contactChanged || collider == null)
             {
-                //set to default values for no hit
-                updateVesselLandedState = true;
+                // A missing or destroyed collider cannot keep the previous ground state.
+                updateVesselLandedState = contactChanged;
                 landedOnVessel = null;
                 grounded = false;
                 landedBiomeName = string.Empty;
@@ -1096,32 +1130,20 @@ namespace KSPWheel
                     landedBiomeName = string.Empty;
                 }
             }
-            else if (wheelGrounded && collider == null)//repulsors get into this state while levitating over water; wheel returns grounded, but no collider
-            {
-                //TODO
-                //unknown...
-                //grounded = false;
-                //landedBiomeName = string.Empty;
-            }
-            else if (splashed)//wheels will get into this state while in the water
-            {
-                //TODO -- does stock code fully handle splashed setting?
-                //unknown...
-            }
-            else if (collider != null && string.IsNullOrEmpty(vessel.landedAt))
+            else if (!splashed && string.IsNullOrEmpty(vessel.landedAt))
             {
                 setLandedat(ref collider, out landedOnVessel, out landedBiomeName, out grounded);
-                updateVesselLandedState = true;
+                updateVesselLandedState = grounded && !vessel.Landed;
             }
             prevCollider = collider;
+            updateVesselLandedState |= prevGrounded != grounded;
             prevGrounded = grounded;
             part.GroundContact = grounded;
             if (updateVesselLandedState)
             {
-                vessel.checkLanded();//this clears landed biome name
-                vessel.SetLandedAt(landedBiomeName);
+                vessel.UpdateLandedSplashed();
             }
-            else if (grounded && !string.IsNullOrEmpty(landedBiomeName))
+            if (grounded && !string.IsNullOrEmpty(landedBiomeName))
             {
                 vessel.SetLandedAt(landedBiomeName);//has to run every tick, else stock code clobbers it during init
             }

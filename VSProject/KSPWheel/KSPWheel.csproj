@@ -34,6 +34,9 @@
     <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="0Harmony">
+      <HintPath>..\..\..\..\..\..\..\Games\Kerbal Space Program 1.12.5 FAR\GameData\000_Harmony\0Harmony.dll</HintPath>
+    </Reference>
     <Reference Include="Assembly-CSharp, Version=0.0.0.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>
       <HintPath>..\..\..\..\..\..\..\Games\Kerbal Space Program (Testing)\KSP_x64_Data\Managed\Assembly-CSharp.dll</HintPath>
@@ -116,6 +119,7 @@
     <Compile Include="PartModules\KSPWheelState.cs" />
     <Compile Include="PartModules\KSPWheelSteering.cs" />
     <Compile Include="PartModules\KSPWheelStrut.cs" />
+    <Compile Include="PartModules\KSPWheelStrutFollower.cs" />
     <Compile Include="PartModules\KSPWheelSubmodule.cs" />
     <Compile Include="PartModules\KSPWheelSuspension.cs" />
     <Compile Include="PartModules\KSPWheelTextureSwitch.cs" />
@@ -128,6 +132,7 @@
     <Compile Include="PartModules\WheelAnimationHandler.cs" />
     <Compile Include="VesselModules\KSPWheelLauncher.cs" />
     <Compile Include="VesselModules\KSPWheelDustCamera.cs" />
+    <Compile Include="VesselModules\KSPWheelPhysicsWarp.cs" />
     <Compile Include="VesselModules\KSPWheelVesselControl.cs" />
     <Compile Include="VesselModules\KSPWheelVesselDebug.cs" />
   </ItemGroup>
@@ -140,10 +145,7 @@
 
 copy "$(ProjectDir)Component\*.*" "$(SolutionDir)\..\UnityProject\Assets\Scripts\*.*"
 
-echo POST-BUILD EVENT IS RUNNING
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Andrew\Documents\GitHub\KSPWheel-dev\IncrementVersion.ps1"
-
-</PostBuildEvent>
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(SolutionDir)..\IncrementVersion.ps1"</PostBuildEvent>
   </PropertyGroup>
   <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
        Other similar extension points exist, see Microsoft.Common.targets.

@@ -101,6 +101,18 @@ namespace KSPWheel
             else if (param.type == KSPActionType.Deactivate) { retract(); }
         }
 
+        [KSPAction("Extend Gear")]
+        public void extendGearAction(KSPActionParam param)
+        {
+            deploy();
+        }
+
+        [KSPAction("Retract Gear")]
+        public void retractGearAction(KSPActionParam param)
+        {
+            retract();
+        }
+
         [KSPEvent(guiName = "Toggle Gear", guiActive = true, guiActiveEditor = true)]
         public void toggleGearEvent()
         {

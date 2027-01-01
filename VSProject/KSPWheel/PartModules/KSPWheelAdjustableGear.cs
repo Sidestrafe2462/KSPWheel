@@ -30,6 +30,31 @@ namespace KSPWheel
         [KSPField]
         public string wheelMeshName = string.Empty;
 
+        /// <summary>
+        /// Opt-in main-strut frame for attached child parts. Use a model transform
+        /// which folds with the main strut, outside suspension/steering/spin.
+        /// Empty keeps stock attachment behaviour. All direct children follow.
+        /// </summary>
+        [KSPField]
+        public string childFollowTransformName = string.Empty;
+
+        private KSPWheelStrutFollower strutFollower;
+        private ConfigNode strutFollowerState;
+
+        public override void OnLoad(ConfigNode node)
+        {
+            base.OnLoad(node);
+            strutFollowerState = node.GetNode("STRUT_FOLLOW_POSES");
+        }
+
+        public override void OnSave(ConfigNode node)
+        {
+            base.OnSave(node);
+            node.RemoveNodes("STRUT_FOLLOW_POSES");
+            if (strutFollower != null) strutFollower.Save(node);
+            else if (strutFollowerState != null) node.AddNode(strutFollowerState);
+        }
+
         [KSPField]
         public string rearDoorFlipName = string.Empty;
 
@@ -158,7 +183,7 @@ namespace KSPWheel
         /// <summary>
         /// The speed of the animation. 1 = 1 second.  0.25 = 4 seconds. 0 = non-animated (infinite animation time). Lower values decrease playback speed; higher values increase it.
         /// </summary>
-        [KSPField]
+        [KSPField(isPersistant = true)]
         public float animationSpeed = 0.25f;
 
         /// <summary>
@@ -194,6 +219,22 @@ namespace KSPWheel
         #endregion ENDREGION - Standard Part Config File Fields
 
         #region REGION - User GUI
+
+        /// <summary>
+        /// Full animation duration, including doors. Initialized from legacy animationSpeed when unset.
+        /// </summary>
+        [KSPField(guiName = "Animation Duration", guiActive = false, guiActiveEditor = true, isPersistant = true, guiFormat = "F1", guiUnits = " s",
+            groupName = "ALGAnimation", groupDisplayName = "Animation", groupStartCollapsed = true),
+         UI_FloatRange(minValue = 1f, maxValue = 15f, stepIncrement = 0.1f, affectSymCounterparts = UI_Scene.All)]
+        public float animationDuration = -1f;
+
+        /// <summary>
+        /// Compact main folding speed and movement time, excluding door phases.
+        /// </summary>
+        [KSPField(guiName = "Main Strut", guiActive = false, guiActiveEditor = true,
+            groupName = "ALGAnimation", groupDisplayName = "Animation", groupStartCollapsed = true)]
+        public string mainStrutMotion = string.Empty;
+
         /// <summary>
         /// State for if default transform values have been stored yet.
         /// </summary>
@@ -242,6 +283,10 @@ namespace KSPWheel
         [KSPField(guiName = "Lock Extension", guiActive = false, guiActiveEditor = false, isPersistant = true),
         UI_Toggle(affectSymCounterparts = UI_Scene.All, controlEnabled = true, disabledText = "Unlocked", enabledText = "Locked", requireFullControl = false, suppressEditorShipModified = true, scene = UI_Scene.All)]
         public bool lockExtension = false; //show GUI section for Lock Extension
+
+        [KSPField(guiName = "Stow Drooped", guiActive = false, guiActiveEditor = false, isPersistant = true),
+        UI_Toggle(affectSymCounterparts = UI_Scene.Editor, disabledText = "Off", enabledText = "On", scene = UI_Scene.Editor)]
+        public bool keepSuspensionExtended = false;
 
         /// <summary>
         /// Angular rotation of the secondary strut during retract animation; this is around the vertical (Y) axis, and rotates the wheel into the housing.
@@ -293,6 +338,13 @@ namespace KSPWheel
 
         #region REGION - Private Working Variables
 
+        private float mainStrutFoldSpeed = 0f;
+        private float mainStrutMovementTime = 0f;
+
+        private const float StrutAnimationStart = 0.15f;
+        private const float StrutAnimationEnd = 0.85f;
+
+
         internal List<KSPWheelSubmodule> subModules = new List<KSPWheelSubmodule>();
 
         private float roundToIncrement(float value, float increment) //round numbers to 1 decimal place to prevent ugly numbers showing up
@@ -325,6 +377,10 @@ namespace KSPWheel
         private Transform rearDoorFlip;
 
         private SphereCollider tempCollider;
+
+        // Keep the starting compression if the vessel is saved during gear motion.
+        [KSPField(isPersistant = true)]
+        private float retractionStartCompression;
 
         private float prevDragUpdateState = -1f; //initialize to negative value to force drag cube updating on first update tick
         
@@ -415,6 +471,42 @@ namespace KSPWheel
                     default:
                         break;
                 }
+            }
+        }
+
+        [KSPAction("Extend Gear")]
+        public void extendGearAction(KSPActionParam param)
+        {
+            if (controller == null) { return; }
+
+            switch (controller.wheelState)
+            {
+                case KSPWheelState.RETRACTED:
+                case KSPWheelState.RETRACTING:
+                    if (checkResourceUse(KSPWheelState.DEPLOYING))
+                    {
+                        changeWheelState(KSPWheelState.DEPLOYING, true);
+                        part.Effect(deployEffect, 1f);
+                    }
+                    break;
+            }
+        }
+
+        [KSPAction("Retract Gear")]
+        public void retractGearAction(KSPActionParam param)
+        {
+            if (controller == null) { return; }
+
+            switch (controller.wheelState)
+            {
+                case KSPWheelState.DEPLOYED:
+                case KSPWheelState.DEPLOYING:
+                    if (checkResourceUse(KSPWheelState.RETRACTING))
+                    {
+                        changeWheelState(KSPWheelState.RETRACTING, true);
+                        part.Effect(retractEffect, 1f);
+                    }
+                    break;
             }
         }
 
@@ -551,6 +643,7 @@ namespace KSPWheel
             Fields[nameof(userMainStrutRetractedAngle)].guiActiveEditor = advancedVisible && showRetractAngle;
             Fields[nameof(userOffAxisStrutRetractedAngle)].guiActiveEditor = advancedVisible && showOffAxis;
             Fields[nameof(lockExtension)].guiActiveEditor = advancedVisible;
+            Fields[nameof(keepSuspensionExtended)].guiActiveEditor = advancedVisible;
             Fields[nameof(userSecStrutRetractedAngle)].guiActiveEditor = advancedVisible && showSecRetractAngle;
             Fields[nameof(userWheelBogeyRetractedAngle)].guiActiveEditor = advancedVisible && showBogeyRetractAngle;
             Events[nameof(resetRetractAngle)].guiActiveEditor = advancedVisible && showResetRetract;
@@ -566,6 +659,19 @@ namespace KSPWheel
                 {
                     m.updateGUIVisibility();
                 }
+            });
+        }
+
+        [KSPEvent(guiName = "Reset Animation Duration", guiActive = false, guiActiveEditor = true,
+            groupName = "ALGAnimation", groupDisplayName = "Animation", groupStartCollapsed = true)]
+        public void resetAnimationDuration()
+        {
+            animationDuration = 4f; // Original animationSpeed = 0.25.
+            updateAnimationSpeedReadout();
+            this.symmetryUpdate(m =>
+            {
+                m.animationDuration = 4f;
+                m.updateAnimationSpeedReadout();
             });
         }
 
@@ -611,6 +717,12 @@ namespace KSPWheel
         {
             base.OnStart(state);
             locateTransforms();
+            if (!string.IsNullOrEmpty(childFollowTransformName))
+            {
+                var followTransform = part.FindModelTransform(childFollowTransformName);
+                if (followTransform != null) strutFollower = new KSPWheelStrutFollower(part, followTransform, strutFollowerState);
+                else Debug.LogError("[KSPWheel] Child follow transform not found: " + childFollowTransformName);
+            }
             Events[nameof(flip)].guiActiveEditor = allowFlip;
             this.updateUIFloatRangeControl(nameof(strutRotation), strutRotation, minStrutAngle, maxStrutAngle, 0.5f);
             this.updateUIFloatRangeControl(nameof(wheelRotation), wheelRotation, minWheelAngle, maxWheelAngle, 0.5f);
@@ -619,6 +731,7 @@ namespace KSPWheel
             //set initial visibility
             onShowUIUpdated(Fields[nameof(showAdvanced)], null);
             initialiseUserValues();
+            updateAnimationSpeedReadout();
         }
 
         internal override void postControllerSetup()
@@ -648,7 +761,7 @@ namespace KSPWheel
                 tempCollider = new GameObject("StandInCollider").AddComponent<SphereCollider>();
                 tempCollider.radius = wheel.radius;
                 tempCollider.gameObject.layer = 26;
-                tempCollider.transform.parent = suspensionTarget;
+                tempCollider.transform.parent = trailingArmMode ? wheel.transform : suspensionTarget;
                 tempCollider.transform.position = wheel.transform.position;
                 CollisionManager.IgnoreCollidersOnVessel(vessel, tempCollider);//have to run this before the collider is disabled
                 tempCollider.enabled = controller.wheelState == KSPWheelState.RETRACTING || controller.wheelState == KSPWheelState.DEPLOYING;
@@ -661,9 +774,26 @@ namespace KSPWheel
             updateAnimation(0f);//force update the animation based on current time
         }
 
+        public void LateUpdate()
+        {
+            if (strutFollower != null) strutFollower.LateUpdate();
+        }
+
+        public void FixedUpdate()
+        {
+            if (strutFollower != null) strutFollower.FixedUpdate();
+        }
+
+        public override void OnDestroy()
+        {
+            if (strutFollower != null) strutFollower.Restore();
+            base.OnDestroy();
+        }
+
         public void Update()
         {
             base.preWheelFrameUpdate();
+            updateAnimationSpeedReadout();
             float animTime = 0f;
             if (controller.wheelState == KSPWheelState.DEPLOYING)
             {
@@ -706,8 +836,37 @@ namespace KSPWheel
 
         #region REGION - Custom Update Methods
 
+        private void updateAnimationSpeedReadout()
+        {
+            if (animationDuration <= 0f || float.IsNaN(animationDuration) || float.IsInfinity(animationDuration))
+            {
+                animationDuration = animationSpeed > 0f && !float.IsInfinity(animationSpeed)
+                    ? 1f / animationSpeed : 4f;
+            }
+            animationDuration = Mathf.Clamp(animationDuration, 1f, 15f);
+            animationSpeed = 1f / animationDuration;
+            float motionFraction = StrutAnimationEnd - StrutAnimationStart;
+            mainStrutFoldSpeed = Mathf.Abs(userMainStrutRetractedAngle) * animationSpeed / motionFraction;
+            mainStrutMovementTime = Mathf.Abs(userMainStrutRetractedAngle) > 0f
+                ? animationDuration * motionFraction : 0f;
+            mainStrutMotion = string.Format("{0:F2} deg/s | {1:F2} s", mainStrutFoldSpeed, mainStrutMovementTime);
+        }
+
+
         internal override void onStateChanged(KSPWheelState oldState, KSPWheelState newState)
         {
+            if (HighLogic.LoadedSceneIsFlight && wheel != null &&
+                oldState == KSPWheelState.DEPLOYED && newState == KSPWheelState.RETRACTING)
+            {
+                // The controller clears the wheel's compression after state callbacks.
+                retractionStartCompression = wheel.compressionDistance;
+                updateTrailingArmStandIn(wheel.length - retractionStartCompression);
+            }
+            else if (newState == KSPWheelState.DEPLOYED || newState == KSPWheelState.RETRACTED)
+            {
+                retractionStartCompression = 0f;
+            }
+
             base.onStateChanged(oldState, newState);
             if (tempCollider != null)//can be null in the editor?
             {
@@ -781,12 +940,13 @@ namespace KSPWheel
 
         private void updateAnimation(float dt)
         {
+            updateAnimationSpeedReadout();
             animationTime += dt;
             float lrp = 0f;
             bool deployed = animationTime >= 1f;
 
-            float animationStart = 0.15f;
-            float animationEnd = 0.85f;
+            float animationStart = StrutAnimationStart;
+            float animationEnd = StrutAnimationEnd;
 
             float absRetractAngle = Mathf.Abs(userMainStrutRetractedAngle);
             float absBogeyAngle = Mathf.Abs(userWheelBogeyRetractedAngle);
@@ -980,12 +1140,23 @@ namespace KSPWheel
             //change sequence of rotation tranforms to stop inversion of targets
             wheelContainer.Rotate(0, secStrutRot + wheel.steeringAngle, 0, Space.Self);
             wheelContainer.Rotate(0, 0, wheelAngleRot, Space.Self);
-            float wheelSuspensionTravel = HighLogic.LoadedSceneIsFlight ? (wheel.length - wheel.compressionDistance) : (wheel.length * (1 - compTest));
+            float suspensionCompression = wheel.length * compTest;
+            if (HighLogic.LoadedSceneIsFlight)
+            {
+                // Keep the same suspension pose if the animation reverses mid-cycle.
+                suspensionCompression = controller.wheelState == KSPWheelState.RETRACTING ||
+                    controller.wheelState == KSPWheelState.DEPLOYING
+                    ? retractionStartCompression : wheel.compressionDistance;
+            }
+            bool keepSuspensionExtendedWhenStowed = userAdvancedAdjustments && keepSuspensionExtended;
+            float stowedSuspensionTravel = keepSuspensionExtendedWhenStowed ? wheel.length : 0f;
+            float animatedSuspensionTravel = Mathf.Lerp(stowedSuspensionTravel, wheel.length - suspensionCompression, susTargetPos);
             Vector3 suspensionBasePosition = wheelContainer.position;
             Vector3 visualTravelDirection = altExtendMode ? -extendTarget.up : -wheelContainer.up;
 
-            Vector3 p2 = suspensionBasePosition + visualTravelDirection * wheelSuspensionTravel;
-            suspensionTarget.position = trailingArmMode ? suspensionBasePosition : Vector3.Lerp(suspensionBasePosition, p2, susTargetPos);
+            suspensionTarget.position = trailingArmMode
+                ? suspensionBasePosition
+                : suspensionBasePosition + visualTravelDirection * animatedSuspensionTravel;
             suspensionTarget.rotation = wheelContainer.rotation;
             if (!altExtendMode)
             {
@@ -995,11 +1166,11 @@ namespace KSPWheel
 
             if (trailingArmMode)
             {
-                updateTrailingArmVisual(wheelSuspensionTravel * susTargetPos, visualTravelDirection);
+                updateTrailingArmVisual(animatedSuspensionTravel, visualTravelDirection);
             }
             else
             {
-                visualSuspensionTravel = wheelSuspensionTravel * susTargetPos;
+                visualSuspensionTravel = animatedSuspensionTravel;
             }
 
             suspensionRotator.rotation = suspensionTarget.rotation;
@@ -1007,9 +1178,21 @@ namespace KSPWheel
             suspensionRotator.LookAtLocked(suspensionContainer1.position, Vector3.up, Vector3.forward);
             suspensionContainer2.localRotation = sc2DefaultRotation;
 
-            if (susTargetPos > 0)
+            if (susTargetPos > 0f || keepSuspensionExtendedWhenStowed)
             {
                 suspensionContainer2.LookAtLocked(suspensionTarget.position, Vector3.back, Vector3.right);
+            }
+
+            updateTrailingArmStandIn(animatedSuspensionTravel);
+        }
+
+        private void updateTrailingArmStandIn(float wheelTravel)
+        {
+            if (trailingArmMode && tempCollider != null)
+            {
+                // The linkage target follows only part of the suspension stroke. Match the
+                // stand-in centre to the wheel probe's travel for the collision handoff.
+                tempCollider.transform.position = wheel.transform.position - wheel.transform.up * wheelTravel;
             }
         }
 

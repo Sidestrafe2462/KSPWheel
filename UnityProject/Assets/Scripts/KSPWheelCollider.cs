@@ -24,6 +24,10 @@ namespace KSPWheel
         private float currentSteeringAngle = 0f;
         private float currentMotorTorque = 0f;
         private float currentBrakeTorque = 0f;
+
+        private const float AntiLockMinSpeed = 2f;
+        private const float AntiLockFullSpeed = 4f;
+        private const float AntiLockMaxSlip = 0.95f;
         private float currentMomentOfInertia = 1.0f * 0.5f * 0.5f * 0.5f;//moment of inertia of wheel; used for mass in acceleration calculations regarding wheel angular velocity.  MOI of a solid cylinder = ((m*r*r)/2)
         private int currentRaycastMask = ~(1 << 26);//default cast to all layers except 26; 1<<26 sets 26 to the layer; ~inverts all bits in the mask (26 = KSP WheelColliderIgnore layer)
         private KSPWheelFrictionType currentFrictionModel = KSPWheelFrictionType.STANDARD;
@@ -62,6 +66,8 @@ namespace KSPWheel
         private float prevFSpring;
         private float currentSuspensionCompression = 0f;
         private float prevSuspensionCompression = 0f;
+        internal float initialSupport;
+        internal float settleWeight;
         private float currentAngularVelocity = 0f;//angular velocity of wheel; rotations in radians per second
         private float vSpring;//linear velocity of spring in m/s, derived from prevCompression - currentCompression along suspension axis
         private float fDamp;//force exerted by the damper this physics frame, in newtons
@@ -243,6 +249,9 @@ namespace KSPWheel
             get { return currentBrakeTorque; }
             set { currentBrakeTorque = Mathf.Abs(value); }
         }
+
+        internal bool antiLockBrakes { get; set; }
+        internal float antiLockAggressiveness { get; set; } = 0.5f;
 
         /// <summary>
         /// Get/set the current motor torque value to be applied to the wheels.  Can be negative for reversable motors / reversed wheels.<para/>
@@ -889,17 +898,17 @@ namespace KSPWheel
 
         private void calcSpring()
         {
-            //calculate damper force from the current compression velocity of the spring; damp force can be negative
-            vSpring = (currentSuspensionCompression - prevSuspensionCompression) / Time.fixedDeltaTime;//per second velocity
+            // A preloaded spring has no reliable compression history on unpack or deployment.
+            vSpring = settleWeight > 0f ? -localVelocity.y
+                : (currentSuspensionCompression - prevSuspensionCompression) / Time.fixedDeltaTime;
             fDamp = suspensionDamper * vSpring;
-            //calculate spring force basically from displacement * spring along with a secondary exponential term
-            // k = xy + axy^2
             float fSpring = (suspensionSpring * currentSuspensionCompression) + (suspensionSpringExp * suspensionSpring * currentSuspensionCompression * currentSuspensionCompression);
-            //integrate damper value into spring force
-            fSpring += fDamp;
-            //if final spring value is negative, zero it out; negative springs are not possible without attachment to the ground; gravity is our negative spring :)
-            if (fSpring < 0) { fSpring = 0; }
-            localForce.y = fSpring;
+            // Only ease excess preload. Never push harder than the measured compression warrants.
+            if (settleWeight > 0f && fSpring > initialSupport)
+            {
+                fSpring = Mathf.Lerp(fSpring, initialSupport, settleWeight);
+            }
+            localForce.y = Mathf.Max(0f, fSpring + fDamp);
         }
 
         private void calcFriction()
@@ -966,6 +975,60 @@ namespace KSPWheel
         #region REGION - Standard Friction Model
         // based on : http://www.asawicki.info/Mirror/Car%20Physics%20for%20Games/Car%20Physics%20for%20Games.html
 
+        private float getAntiLockTargetSlip(float groundAngularSpeed, float maxBrakeChange, float longitudinalFrictionScale)
+        {
+            float peakSlip = fwdFrictionCurve.extremumValue >= fwdFrictionCurve.asymptoteValue
+                ? fwdFrictionCurve.extremumSlip : fwdFrictionCurve.asymptoteSlip;
+            peakSlip = Mathf.Clamp(peakSlip, 0f, AntiLockMaxSlip);
+
+            // Past the current slip, increasing the target consumes brake torque in the
+            // first pass and leaves less torque to oppose traction in the second.
+            float forwardAngularSpeed = currentAngularVelocity * Mathf.Sign(localVelocity.z);
+            float highSlip = Mathf.Min(AntiLockMaxSlip, 1f - forwardAngularSpeed / groundAngularSpeed);
+            if (highSlip <= peakSlip)
+            {
+                return peakSlip;
+            }
+
+            float forcePerAngularChange = currentMomentOfInertia * radiusInverse / Time.fixedDeltaTime;
+            float brakeForce = maxBrakeChange * forcePerAngularChange;
+            float forcePerSlip = groundAngularSpeed * forcePerAngularChange;
+            if (brakeForce + peakSlip * forcePerSlip >= fwdFrictionCurve.evaluate(peakSlip) * longitudinalFrictionScale)
+            {
+                return peakSlip;
+            }
+            if (brakeForce + highSlip * forcePerSlip <= fwdFrictionCurve.evaluate(highSlip) * longitudinalFrictionScale)
+            {
+                return highSlip;
+            }
+
+            float lowSlip = peakSlip;
+            for (int i = 0; i < 10; i++)
+            {
+                float slip = (lowSlip + highSlip) * 0.5f;
+                if (brakeForce + slip * forcePerSlip < fwdFrictionCurve.evaluate(slip) * longitudinalFrictionScale)
+                {
+                    lowSlip = slip;
+                }
+                else
+                {
+                    highSlip = slip;
+                }
+            }
+            return (lowSlip + highSlip) * 0.5f;
+        }
+
+        private float limitBrakeAngularChange(float requestedChange, float minimumRollingSpeed)
+        {
+            float allowedChange = Mathf.Abs(currentAngularVelocity);
+            if (currentAngularVelocity * localVelocity.z > 0f)
+            {
+                allowedChange = Mathf.Max(0f, allowedChange - minimumRollingSpeed);
+            }
+
+            return Mathf.Min(requestedChange, allowedChange);
+        }
+
         public void calcFrictionStandard()
         {
             //initial motor/brake torque integration, brakes integrated further after friction applied
@@ -992,10 +1055,33 @@ namespace KSPWheel
                 currentAngularVelocity -= currentAngularVelocity * rotationalResistanceCoefficient * radiusInverse * inertiaInverse * Time.fixedDeltaTime;
             }
 
-            // maximum torque exerted by brakes onto wheel this frame as a change in angular velocity
+            // Fade out the rolling-speed requirement at low speed so the brakes can hold the craft.
+            float groundSpeed = Mathf.Abs(localVelocity.z);
+            float antiLockStrength = antiLockBrakes && currentBrakeTorque > 0f
+                ? Mathf.InverseLerp(AntiLockMinSpeed, AntiLockFullSpeed, groundSpeed) : 0f;
+            bool useAntiLock = antiLockStrength > 0f;
+            float downforce = localForce.y + extSpringForce;
+
+            // Maximum braking torque this step, expressed as an angular velocity change.
             float wBrakeMax = currentBrakeTorque * inertiaInverse * Time.fixedDeltaTime;
+            float minimumRollingSpeed = 0f;
+            if (useAntiLock)
+            {
+                float groundAngularSpeed = groundSpeed * radiusInverse;
+                float frictionScale = downforce * currentFwdFrictionCoef * currentSurfaceFrictionCoef;
+                float targetSlip = getAntiLockTargetSlip(groundAngularSpeed, wBrakeMax, frictionScale);
+                // The midpoint preserves the adaptive target. Higher settings allow more slip.
+                targetSlip = antiLockAggressiveness <= 0.5f
+                    ? targetSlip * (0.5f + antiLockAggressiveness)
+                    : Mathf.Lerp(targetSlip, AntiLockMaxSlip, (antiLockAggressiveness - 0.5f) * 2f);
+                minimumRollingSpeed = (1f - targetSlip) * groundAngularSpeed * antiLockStrength;
+            }
             // clamp the max brake angular change to the current angular velocity
             float wBrake = Mathf.Min(Mathf.Abs(currentAngularVelocity), wBrakeMax);
+            if (useAntiLock)
+            {
+                wBrake = limitBrakeAngularChange(wBrake, minimumRollingSpeed);
+            }
             // sign it opposite of current wheel spin direction
             // and finally, integrate it into wheel angular velocity
             currentAngularVelocity += wBrake * -Mathf.Sign(currentAngularVelocity);
@@ -1003,11 +1089,13 @@ namespace KSPWheel
             float wBrakeDelta = wBrakeMax - wBrake;
 
             vWheel = currentAngularVelocity * wheelRadius;
-            sLong = calcLongSlip(localVelocity.z, vWheel);
+            // Use the direction of travel as positive so the ABS target means the same thing in reverse.
+            sLong = useAntiLock
+                ? calcLongSlip(groundSpeed, vWheel * Mathf.Sign(localVelocity.z))
+                : calcLongSlip(localVelocity.z, vWheel);
             sLat = calcLatSlip(localVelocity.z, localVelocity.x);
             vWheelDelta = vWheel - localVelocity.z;
 
-            float downforce = localForce.y + extSpringForce;
             float fLongMax = fwdFrictionCurve.evaluate(sLong) * downforce * currentFwdFrictionCoef * currentSurfaceFrictionCoef;
             float fLatMax = sideFrictionCurve.evaluate(sLat) * downforce * currentSideFrictionCoef * currentSurfaceFrictionCoef;
             // TODO - this should actually be limited by the amount of force necessary to arrest the velocity of this wheel in this frame
@@ -1026,6 +1114,11 @@ namespace KSPWheel
             // float fDelta = tDelta * radiusInverse; // unused
             //absolute value of the torque needed to bring the wheel to road speed instantaneously/this frame
             float tTractMax = Mathf.Abs(tDelta) / Time.fixedDeltaTime;
+            if (useAntiLock && vWheelDelta * localVelocity.z < 0f && vWheel * localVelocity.z >= 0f)
+            {
+                // The second brake pass can oppose contact torque in this same step.
+                tTractMax += wBrakeDelta * currentMomentOfInertia / Time.fixedDeltaTime;
+            }
             //newtons needed to bring wheel to ground velocity this frame; radius inverse used to avoid div operations
             float fTractMax = tTractMax * radiusInverse;
             //final maximum force value is the smallest of the two force values;
@@ -1036,10 +1129,22 @@ namespace KSPWheel
             float tractionTorque = fTractMax * wheelRadius * -Mathf.Sign(vWheelDelta);
             // and set the longitudinal force to the force calculated for the wheel/surface torque
             localForce.z = fTractMax * Mathf.Sign(vWheelDelta);
+            if (useAntiLock)
+            {
+                combinatorialFriction(fLatMax, fLongMax, localForce.x, localForce.z, out localForce.x, out localForce.z);
+                tractionTorque = -localForce.z * wheelRadius;
+            }
             //use wheel inertia to determine final wheel acceleration from torques; inertia inverse used to avoid div operations; convert to delta-time, as accel is normally radians/s
             float angularAcceleration = tractionTorque * inertiaInverse * Time.fixedDeltaTime;
             //apply acceleration to wheel angular velocity
             currentAngularVelocity += angularAcceleration;
+            // Recheck the remaining brake torque after traction has changed the wheel speed.
+            if (useAntiLock)
+            {
+                wBrakeDelta = limitBrakeAngularChange(wBrakeDelta, minimumRollingSpeed);
+                currentAngularVelocity -= Mathf.Sign(currentAngularVelocity) * wBrakeDelta;
+                return;
+            }
             //second integration pass of brakes, to allow for locked-wheels after friction calculation
             if (Mathf.Abs(currentAngularVelocity) < wBrakeDelta)
             {
