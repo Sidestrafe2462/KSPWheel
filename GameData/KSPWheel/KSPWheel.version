@@ -1,8 +1,8 @@
 {
 	"NAME":"KSPWheel",
 	"URL":"http://ksp-avc.cybutek.net/version.php?id=684",
-	"DOWNLOAD":"https://github.com/awcsorensen/KSPWheel/releases/tag/0.17.0.0",
-	"CHANGE_LOG_URL":"https://github.com/awcsorensen/KSPWheel/releases/tag/0.17.0.0",
+	"DOWNLOAD":"https://github.com/awcsorensen/KSPWheel/releases/tag/0.17.4.3",
+	"CHANGE_LOG_URL":"https://github.com/awcsorensen/KSPWheel/releases/tag/0.17.4.3",
 	"VERSION":
 	{
 		"MAJOR":0,
@@ -13,8 +13,8 @@
 	"KSP_VERSION":
 	{
 		"MAJOR":1,
-		"MINOR":8,
-		"PATCH":1
+		"MINOR":12,
+		"PATCH":5
 	},
 	"KSP_VERSION_MIN":
 	{
