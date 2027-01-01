@@ -27,12 +27,22 @@ namespace KSPWheel
          UI_FloatRange(minValue = 0f, maxValue = 100f, stepIncrement = 0.5f, suppressEditorShipModified = true)]
         public float brakeLimit = 100f;
 
+        [KSPField(guiName = "ABS", guiActive = false, guiActiveEditor = false, isPersistant = true),
+         UI_Toggle(affectSymCounterparts = UI_Scene.Editor, disabledText = "Off", enabledText = "On", scene = UI_Scene.All)]
+        public bool antiLockBrakes = true;
+
+        [KSPField(guiName = "ABS Brake Softening", guiActive = false, guiActiveEditor = false, isPersistant = true,
+            guiFormat = "F0", guiUnits = "%"),
+         UI_FloatRange(minValue = 0f, maxValue = 100f, stepIncrement = 1f, affectSymCounterparts = UI_Scene.Editor, suppressEditorShipModified = true)]
+        public float antiLockAggressiveness = 0f;
+
         [KSPField]
         public bool showGUIBrakeLimit = true;
 
         public float torqueOutput;
 
         private float brakeInput;
+        private bool supportsAntiLockBrakes;
         private ModuleStatusLight statusLightModule;
 
         private void brakeLimitUpdated(BaseField field, System.Object obj)
@@ -40,6 +50,34 @@ namespace KSPWheel
             this.wheelGroupUpdate(int.Parse(controller.wheelGroup), m =>
             {
                 m.brakeLimit = brakeLimit;
+            });
+        }
+
+        private void antiLockBrakesUpdated(BaseField field, object obj)
+        {
+            Action<KSPWheelBrakes> updateBrakes = m =>
+            {
+                if (m.supportsAntiLockBrakes && !m.brakesLocked)
+                {
+                    m.antiLockBrakes = antiLockBrakes;
+                    m.onUIControlsUpdated(m.controller.showControls);
+                }
+            };
+            this.wheelGroupUpdate(int.Parse(controller.wheelGroup), updateBrakes);
+            if (HighLogic.LoadedSceneIsEditor)
+            {
+                this.symmetryUpdate(updateBrakes);
+            }
+        }
+
+        private void antiLockAggressivenessUpdated(BaseField field, object obj)
+        {
+            this.wheelGroupUpdate(int.Parse(controller.wheelGroup), m =>
+            {
+                if (m.supportsAntiLockBrakes && !m.brakesLocked)
+                {
+                    m.antiLockAggressiveness = antiLockAggressiveness;
+                }
             });
         }
 
@@ -54,6 +92,16 @@ namespace KSPWheel
         {
             base.OnStart(state);
             Fields[nameof(brakeLimit)].uiControlEditor.onFieldChanged = Fields[nameof(brakeLimit)].uiControlFlight.onFieldChanged = brakeLimitUpdated;
+            Fields[nameof(antiLockBrakes)].uiControlEditor.onFieldChanged = Fields[nameof(antiLockBrakes)].uiControlFlight.onFieldChanged = antiLockBrakesUpdated;
+            Fields[nameof(antiLockAggressiveness)].uiControlEditor.onFieldChanged =
+                Fields[nameof(antiLockAggressiveness)].uiControlFlight.onFieldChanged = antiLockAggressivenessUpdated;
+        }
+
+        internal override void postControllerSetup()
+        {
+            base.postControllerSetup();
+            supportsAntiLockBrakes = Array.Exists(part.GetComponents<KSPWheelAdjustableGear>(),
+                gear => gear.baseModuleIndex == baseModuleIndex);
         }
 
         public void Start()
@@ -69,7 +117,17 @@ namespace KSPWheel
         internal override void onUIControlsUpdated(bool show)
         {
             base.onUIControlsUpdated(show);
-            Fields[nameof(brakeLimit)].guiActive = Fields[nameof(brakeLimit)].guiActiveEditor = show && !brakesLocked && showGUIBrakeLimit;
+            bool showBrakes = show && !brakesLocked && showGUIBrakeLimit;
+            Fields[nameof(brakeLimit)].guiActive = Fields[nameof(brakeLimit)].guiActiveEditor = showBrakes;
+            bool showAntiLockBrakes = showBrakes && supportsAntiLockBrakes;
+            Fields[nameof(antiLockBrakes)].guiActive = Fields[nameof(antiLockBrakes)].guiActiveEditor = showAntiLockBrakes;
+            BaseField softening = Fields[nameof(antiLockAggressiveness)];
+            bool showSoftening = showAntiLockBrakes && antiLockBrakes;
+            if (softening.guiActive != showSoftening || softening.guiActiveEditor != showSoftening)
+            {
+                softening.guiActive = softening.guiActiveEditor = showSoftening;
+                MonoUtilities.RefreshPartContextWindow(part);
+            }
         }
 
         internal override void preWheelPhysicsUpdate()
@@ -82,6 +140,8 @@ namespace KSPWheel
             }
 
             brakeInput = bI;
+            wheel.antiLockBrakes = supportsAntiLockBrakes && !brakesLocked && antiLockBrakes;
+            wheel.antiLockAggressiveness = Mathf.Clamp01(antiLockAggressiveness / 100f);
             torqueOutput = wheel.brakeTorque = controller.GetScaledMotorTorque(maxBrakeTorque) * brakeInput * (brakeLimit * 0.01f);
         }
 

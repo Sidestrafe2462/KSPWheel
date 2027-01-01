@@ -3,7 +3,7 @@ using KSP.UI.Screens;
 
 namespace KSPWheel
 {
-    [KSPAddon(KSPAddon.Startup.FlightAndEditor, false)]
+    [KSPAddon(KSPAddon.Startup.Instantly, true)]
     public class KSPWheelLauncher : MonoBehaviour
     {
         private ApplicationLauncherButton debugAppButton;
@@ -14,34 +14,84 @@ namespace KSPWheel
 
         public static KSPWheelLauncher instance;
 
+        private ApplicationLauncher buttonOwner;
+        private bool leavingFlight;
+
         public void Awake()
         {
-            Texture2D tex;
-            if (HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().debugMode && HighLogic.LoadedSceneIsFlight && debugAppButton==null)
+            if (instance != null && instance != this)
             {
-                tex = GameDatabase.Instance.GetTexture("Squad/PartList/SimpleIcons/RDIcon_fuelSystems-highPerformance", false);
-                debugAppButton = ApplicationLauncher.Instance.AddModApplication(debugGuiEnable, debugGuiDisable, null, null, null, null, ApplicationLauncher.AppScenes.FLIGHT, tex);
+                Destroy(this);
+                return;
             }
-            if ((HighLogic.LoadedSceneIsEditor || HighLogic.LoadedSceneIsFlight) && controlsAppButton == null)
-            {
-                //tex = GameDatabase.Instance.GetTexture("Squad/PartList/SimpleIcons/R&D_node_icon_advancedmotors", false);
-                //controlsAppButton = ApplicationLauncher.Instance.AddModApplication(controlGuiEnable, controlGuiEnable, null, null, null, null, ApplicationLauncher.AppScenes.FLIGHT, tex);
-            }
+
             instance = this;
+            DontDestroyOnLoad(this);
+            GameEvents.onGUIApplicationLauncherReady.Add(RegisterButton);
+            GameEvents.onGameSceneLoadRequested.Add(OnSceneLoadRequested);
+            GameEvents.onLevelWasLoadedGUIReady.Add(OnSceneReady);
+            RegisterButton();
+        }
+
+        private void OnSceneReady(GameScenes scene)
+        {
+            leavingFlight = false;
+            RegisterButton();
+        }
+
+        private void Update()
+        {
+            if (!leavingFlight && HighLogic.LoadedSceneIsFlight && debugAppButton == null)
+                RegisterButton();
+        }
+
+        private void RegisterButton()
+        {
+            if (leavingFlight || debugAppButton != null || !HighLogic.LoadedSceneIsFlight ||
+                ApplicationLauncher.Instance == null || HighLogic.CurrentGame == null ||
+                !HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelSettings>().debugMode)
+                return;
+
+            buttonOwner = ApplicationLauncher.Instance;
+            var icon = GameDatabase.Instance.GetTexture(
+                "Squad/PartList/SimpleIcons/RDIcon_fuelSystems-highPerformance", false);
+            debugAppButton = buttonOwner.AddModApplication(debugGuiEnable, debugGuiDisable,
+                null, null, null, null, ApplicationLauncher.AppScenes.FLIGHT, icon);
+        }
+
+        private void OnSceneLoadRequested(GameScenes scene)
+        {
+            leavingFlight = true;
+            RemoveButtons();
+        }
+
+        private void RemoveButtons()
+        {
+            debugGuiOpen = false;
+            controlGuiOpen = false;
+            if (buttonOwner != null)
+            {
+                if (debugAppButton != null)
+                    buttonOwner.RemoveModApplication(debugAppButton);
+                if (controlsAppButton != null)
+                    buttonOwner.RemoveModApplication(controlsAppButton);
+            }
+
+            debugAppButton = null;
+            controlsAppButton = null;
+            buttonOwner = null;
         }
 
         public void OnDestroy()
         {
-            if (debugAppButton != null)
-            {
-                ApplicationLauncher.Instance.RemoveModApplication(debugAppButton);
-            }
-            if (controlsAppButton != null)
-            {
-                ApplicationLauncher.Instance.RemoveModApplication(debugAppButton);
-            }
-            debugAppButton = null;
-            controlsAppButton = null;
+            if (instance != this)
+                return;
+
+            GameEvents.onGUIApplicationLauncherReady.Remove(RegisterButton);
+            GameEvents.onGameSceneLoadRequested.Remove(OnSceneLoadRequested);
+            GameEvents.onLevelWasLoadedGUIReady.Remove(OnSceneReady);
+            RemoveButtons();
+            instance = null;
         }
 
         public void OnGUI()
@@ -51,7 +101,7 @@ namespace KSPWheel
                 FlightIntegrator fi = FlightIntegrator.ActiveVesselFI;
                 if (fi != null && fi.Vessel != null)
                 {
-                    fi.Vessel.GetComponent<KSPWheelVesselDebug>().drawGUI();
+                    fi.Vessel.GetComponent<KSPWheelVesselDebug>()?.drawGUI();
                 }
             }
             if (controlGuiOpen)
@@ -66,12 +116,6 @@ namespace KSPWheel
 
         public void debugGuiEnable()
         {
-            debugGuiOpen = false;
-            FlightIntegrator fi = FlightIntegrator.ActiveVesselFI;
-            if (fi == null || fi.Vessel == null)
-            {
-                return;
-            }
             debugGuiOpen = true;
         }
 

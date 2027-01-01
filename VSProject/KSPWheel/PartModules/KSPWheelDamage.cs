@@ -273,7 +273,7 @@ namespace KSPWheel
                 load += controller.wheelData[i].wheel.springForce / 10f;
             }
             loadStress = load / maxSafeLoad;
-            if (load > maxSafeLoad)
+            if (!controller.settling && load > maxSafeLoad)
             {
                 float overStress = (load / maxSafeLoad) - 1f;
                 stressTime += Time.fixedDeltaTime * overStress * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().stressDamageMultiplier * 0.25f;
@@ -365,7 +365,7 @@ namespace KSPWheel
             //}
 
             // -- ADVANCED MODE SUSPENSION WEAR UPDATING --
-            float loadpercent = Mathf.Pow(Mathf.Max((load / maxSafeLoad) - 0.9f, 0), 2);
+            float loadpercent = controller.settling ? 0f : Mathf.Pow(Mathf.Max((load / maxSafeLoad) - 0.9f, 0), 2);
             suspensionWear += loadpercent * Time.fixedDeltaTime * HighLogic.CurrentGame.Parameters.CustomParams<KSPWheelWearSettings>().stressDamageMultiplier;
             suspensionWear = Mathf.Clamp01(suspensionWear);
             controller.wheelRepairTimer = 1f - suspensionWear;
