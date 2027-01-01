@@ -1,5 +1,7 @@
-# KSPWheel _0.17.3.4_
+# KSPWheel Continued _0.17.4.3_
 ## An update and feature enrichment of the original _**KSPWheel**_ plugin by _shadowmage45_
+
+### New KerbalSpaceProgram Forums thread can be found here: https://forum.kerbalspaceprogram.com/topic/232470-112x-kspwheel-continued-wheel-physics-landing-gear-api/
 
 ### Original KSPWheel can be found here including original feature list: https://github.com/shadowmage45/KSPWheel
 
@@ -19,7 +21,7 @@ Mods using KSPWheelAdjustableGear and KSPWheelBogey will benefit from the new fe
 
 All new elements except the KSPWheelAdjustableGear smooth animation module are disabled by default and _**must be enabled**_ in the part config to use.
 
-## _See 0.17.3.4 release for extended patch notes._
+## _See 0.17.4.3 release for extended patch notes._
 
 ### Additional Fork Features:
 * Expanded capabilities for user adjustment under the KSPWheelAdjustableGear and KSPWheelBogey modules.
